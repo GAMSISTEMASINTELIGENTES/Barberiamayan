@@ -69,7 +69,7 @@ const enRango = (c, [a,b]) => c.fecha >= a && c.fecha <= b;
 function fillTpl(tpl, cliente, extra={}){
   const s = sellosDe(cliente.id), n = tarjeta(cliente.sucursal_id).n;
   const vars = {nombre:firstName(cliente.nombre), nombre_completo:cliente.nombre, sucursal:sucName(cliente.sucursal_id), negocio:cfgDe(cliente.sucursal_id).negocio,
-    sellos:String(Math.min(s,n)), faltan:String(Math.max(0,n-s)), ...extra};
+    sellos:String(Math.min(s,n)), faltan:String(Math.max(0,n-s)), agenda: agendaOn() ? linkAgenda(cliente.sucursal_id) : '', ...extra};
   return String(tpl||'').replace(/\{(\w+)\}/g, (m,k)=> vars[k] ?? m);
 }
 function cumpleanos(filtro=inScope){
@@ -110,7 +110,7 @@ function avisosGratis(filtro=inScope){
   }).sort((a,b)=>(b.ult?.fecha||'').localeCompare(a.ult?.fecha||''));
 }
 const pendientesDe = filtro => cumpleanos(filtro).filter(x=>x.en===0 && !x.enviado).length + recordatorios(filtro).filter(x=>!x.proximo && !x.enviado && x.dias<120).length
-  + avisosGratis(filtro).filter(x=>!x.enviado).length;
+  + avisosGratis(filtro).filter(x=>!x.enviado).length + (agendaOn() ? (a => a.antes.length + a.hoy.length)(avisosCitas(filtro)) : 0);
 
 // ---------- íconos ----------
 const I = {
@@ -120,11 +120,13 @@ const I = {
   pagos:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="3"/></svg>',
   mensajes:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.3A8 8 0 1 1 21 12z"/></svg>',
   equipo:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l2.5 5 5.5.8-4 3.9.9 5.5L12 15.6 7.1 18.2 8 12.7 4 8.8 9.5 8z"/></svg>',
+  agenda:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M8 14h3v3H8z"/></svg>',
   bitacora:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h12l4 4v12H4z"/><path d="M8 10h8M8 14h8M8 18h5"/></svg>',
 };
-const vistas = () => isOwner()
-  ? [['inicio','Resumen'],['cortes','Cortes'],['pagos','Pagos'],['clientes','Clientes'],['equipo','Equipo y precios'],['bitacora','Bitácora']]
-  : [['inicio','Resumen'],['clientes','Clientes'],['cortes','Cortes'],['pagos','Pagos'],['mensajes','WhatsApp'],['equipo','Equipo y precios']];
+const vistas = () => { const ag = agendaOn() ? [['agenda','Agenda']] : [];
+  return isOwner()
+  ? [['inicio','Resumen'],...ag,['cortes','Cortes'],['pagos','Pagos'],['clientes','Clientes'],['equipo','Equipo y precios'],['bitacora','Bitácora']]
+  : [['inicio','Resumen'],...ag,['clientes','Clientes'],['cortes','Cortes'],['pagos','Pagos'],['mensajes','WhatsApp'],['equipo','Equipo y precios']]; };
 
 // ---------- render principal ----------
 const demoBar = () => api.demo ? `<div class="demo-bar">Modo demostración · datos ficticios. Para usar datos reales, llena config.js con los datos de Supabase.</div>` : '';
@@ -133,9 +135,10 @@ function render(){
   if (!S.perfil){ root.innerHTML = loginView(); return; }
   if (!S.db){ root.innerHTML = cargandoView('Cargando datos…'); return; }
   const pend = puedeOperar() ? pendientesDe(inScope) : 0;
+  const nuevas = puedeOperar() ? nuevasEnLinea() : 0;
   const V = vistas();
-  const nav = V.map(([k,l])=>`<button class="${ui.view===k?'on':''}" data-go="${k}">${I[k]}${l}${k==='mensajes'&&pend?`<span class="badge">${pend}</span>`:''}</button>`).join('');
-  const mnav = V.map(([k,l])=>`<button class="${ui.view===k?'on':''}" data-go="${k}">${I[k]}${l.split(' ')[0]}${k==='mensajes'&&pend?`<span class="dot">${pend}</span>`:''}</button>`).join('');
+  const nav = V.map(([k,l])=>`<button class="${ui.view===k?'on':''}" data-go="${k}">${I[k]}${l}${k==='mensajes'&&pend?`<span class="badge">${pend}</span>`:''}${k==='agenda'&&nuevas?`<span class="badge" title="Citas nuevas en línea">${nuevas}</span>`:''}</button>`).join('');
+  const mnav = V.map(([k,l])=>`<button class="${ui.view===k?'on':''}" data-go="${k}">${I[k]}${l.split(' ')[0]}${k==='mensajes'&&pend?`<span class="dot">${pend}</span>`:''}${k==='agenda'&&nuevas?`<span class="dot">${nuevas}</span>`:''}</button>`).join('');
   const quien = isOwner() ? 'Dueño · supervisión' : `Encargado · Sucursal ${sucName(S.perfil.sucursal_id)}`;
   root.innerHTML = `${demoBar()}
   <div class="app">
@@ -163,6 +166,7 @@ function viewHtml(){
     case 'mensajes': return mensajesView();
     case 'equipo': return equipoView();
     case 'bitacora': return bitacoraView();
+    case 'agenda': return agendaView();
   }
 }
 const cargandoView = t => `<div class="loading"><div class="spin"></div><div>${esc(t)}</div></div>`;
@@ -228,12 +232,16 @@ function inicioView(){
       const f = x => x.sucursal_id===s.id;
       const env = S.db.mensajes.filter(m=>f(m) && m.fecha>=mesR[0]);
       return {s, hoy:S.db.cortes.filter(c=>f(c) && c.fecha===hoyKey()).length, nuevos:S.db.clientes.filter(c=>f(c) && String(c.creado).slice(0,10)>=mesR[0]).length,
-              rec:env.filter(m=>m.tipo==='recordatorio').length, cum:env.filter(m=>m.tipo==='cumple').length, gra:env.filter(m=>m.tipo==='gratis').length, pend:pendientesDe(f)};
+              rec:env.filter(m=>m.tipo==='recordatorio').length, cum:env.filter(m=>m.tipo==='cumple').length, gra:env.filter(m=>m.tipo==='gratis').length, pend:pendientesDe(f),
+              cit: agendaOn()? S.db.citas.filter(c=>f(c) && c.fecha===hoyKey() && ['agendada','confirmada','atendida'].includes(c.estado)).length : 0,
+              nv: agendaOn()? S.db.citas.filter(c=>f(c) && c.fecha>=mesR[0] && c.estado==='no_vino').length : 0,
+              enl: agendaOn()? S.db.citas.filter(c=>f(c) && String(c.creado).slice(0,10)>=mesR[0] && c.origen==='cliente').length : 0};
     });
     bloqueDerecho = `<div class="card"><h3>Seguimiento de encargados</h3>
       ${filas.map(f=>`<div style="padding:10px 0;border-bottom:1px solid var(--line)">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>${esc(f.s.nombre)}</b>${f.pend?`<span class="tag warn">${f.pend} WhatsApp pendientes hoy</span>`:'<span class="tag ok">WhatsApp al día</span>'}</div>
         <div class="small muted" style="margin-top:4px">${f.hoy} cortes hoy · ${f.nuevos} clientes nuevos este mes · ${f.rec} recordatorios, ${f.cum} felicitaciones${lealtadOn()?` y ${f.gra} avisos de corte gratis`:''} enviados este mes</div>
+        ${agendaOn()?`<div class="small muted">📅 ${f.cit} citas hoy · ${f.enl} apartadas en línea este mes · ${f.nv} no vinieron este mes</div>`:''}
       </div>`).join('')}
       <p class="tiny" style="margin:8px 0 0">Los pendientes son recordatorios y felicitaciones de hoy que el encargado todavía no envía.</p></div>`;
   } else {
@@ -285,7 +293,7 @@ function topClientes(cs){
 function clientesView(){
   const q = ui.q.trim().toLowerCase(); const qd = q.replace(/\D/g,'');
   const lista = S.db.clientes.filter(inScope).map(c=>({c, ult:ultimoCorte(c.id)}))
-    .filter(({c})=> !q || c.nombre.toLowerCase().includes(q) || (qd && c.telefono.includes(qd)))
+    .filter(({c})=> !q || c.nombre.toLowerCase().includes(q) || (qd.length>=3 && c.telefono.includes(qd)))
     .sort((a,b)=> (b.ult?.fecha||'').localeCompare(a.ult?.fecha||'') || a.c.nombre.localeCompare(b.c.nombre));
   const hoy = hoyKey(); const vis = lista.slice(0, 300);
   return header('Clientes', `${lista.length} clientes`, `<button class="btn primary" data-act="nuevo-cliente">+ Nuevo cliente</button>`) + `
@@ -459,7 +467,7 @@ function mensajesView(){
   const cs = cumpleanos(); const rs = recordatorios(); const cfg = cfgDe(S.perfil.sucursal_id);
   const recPend = rs.filter(x=>!x.proximo && !x.enviado && x.dias<120), recProx = rs.filter(x=>x.proximo && !x.enviado), recEnv = rs.filter(x=>x.enviado), inactivos = rs.filter(x=>!x.proximo && !x.enviado && x.dias>=120);
   const av = avisosGratis(); const avPend = av.filter(x=>!x.enviado);
-  const tabs = [['cumple',`🎂 Cumpleaños (${cs.length})`],['recordatorio',`💈 Recordatorios (${recPend.length})`], ...(lealtadOn()?[['gratis',`🎁 Corte gratis (${avPend.length})`]]:[]), ['plantillas','⚙️ Mensajes']];
+  const tabs = [['cumple',`🎂 Cumpleaños (${cs.length})`],['recordatorio',`💈 Recordatorios (${recPend.length})`], ...(lealtadOn()?[['gratis',`🎁 Corte gratis (${avPend.length})`]]:[]), ...(agendaOn()?[['citas',`📅 Citas (${(a=>a.antes.length+a.hoy.length)(avisosCitas())})`]]:[]), ['plantillas','⚙️ Mensajes']];
   const item = (x, tipo, fecha) => `<div class="msg">
       <div><b>${esc(x.cliente.nombre)}</b>${tagGratis(x.cliente)} <span class="small muted">· ${fmtPhone(x.cliente.telefono)}</span>
         <div class="small">${tipo==='gratis' ? `<span class="tag ok">Completó su tarjeta</span>${x.ult?` último corte ${fmtShort(x.ult.fecha)} con ${esc(pelName(x.ult.peluquero_id))}`:''}` : tipo==='cumple' ? (x.en===0?'<span class="tag red">Hoy</span>':`<span class="tag gray">en ${x.en} día${x.en>1?'s':''} · ${fmtShort(x.fecha)}</span>`)+` cumple ${x.cumple} años` : `<span class="tag ${x.proximo?'gray':'warn'}">${x.dias} días sin venir</span> último: ${esc(x.ult.servicio)} con ${esc(pelName(x.ult.peluquero_id))}`}</div>
@@ -467,7 +475,9 @@ function mensajesView(){
       <div class="msg-actions">${x.enviado ? `<span class="tag ok">✓ Enviado</span>` : `<a class="btn wa sm" href="${waLink(x.cliente.telefono, x.texto)}" target="_blank" rel="noopener" data-send="${x.cliente.id}" data-tipo="${tipo}" data-fecha="${fecha||''}">Enviar por WhatsApp</a><button class="btn sm" data-mark="${x.cliente.id}" data-tipo="${tipo}" data-fecha="${fecha||''}">Marcar enviado</button>`}</div>
     </div>`;
   let body;
-  if (ui.msgTab==='gratis' && lealtadOn()){
+  if (ui.msgTab==='citas' && agendaOn()){
+    body = avisosCitasHtml();
+  } else if (ui.msgTab==='gratis' && lealtadOn()){
     body = `<div class="card"><h3>Avisarles que su próximo corte es gratis</h3>${avPend.length? avPend.map(x=>item(x,'gratis')).join('') : '<div class="empty">No hay avisos pendientes 👌</div>'}</div>
       ${av.length-avPend.length?`<div class="card section"><h3>Ya avisados (aún no usan su corte gratis)</h3>${av.filter(x=>x.enviado).map(x=>`<div class="msg"><div><b>${esc(x.cliente.nombre)}</b> <span class="small muted">· avisado ${fmtShort(x.enviado.fecha)}</span></div><div class="msg-actions"><span class="tag ok">✓ Enviado</span></div></div>`).join('')}</div>`:''}`;
   } else if (ui.msgTab==='cumple'){
@@ -483,8 +493,10 @@ function mensajesView(){
       <div class="field"><label>Mensaje de cumpleaños</label><textarea id="cfg-cumple" rows="4">${esc(cfg.plantilla_cumple)}</textarea></div>
       <div class="field"><label>Mensaje de recordatorio</label><textarea id="cfg-rec" rows="4">${esc(cfg.plantilla_recordatorio)}</textarea></div>
       ${'plantilla_gratis' in cfg ? `<div class="field"><label>Aviso de corte gratis (cuando completa su tarjeta)</label><textarea id="cfg-gratis" rows="3">${esc(cfg.plantilla_gratis)}</textarea></div>` : ''}
+      ${'plantilla_cita_antes' in cfg ? `<div class="field"><label>Recordatorio de cita · un día antes</label><textarea id="cfg-cita-antes" rows="3">${esc(cfg.plantilla_cita_antes)}</textarea></div>
+        <div class="field"><label>Recordatorio de cita · el mismo día</label><textarea id="cfg-cita-hoy" rows="3">${esc(cfg.plantilla_cita_hoy)}</textarea></div>` : ''}
       <div class="field" style="max-width:280px"><label>Enviar recordatorio a los … días del último corte</label><input type="number" min="7" max="90" id="cfg-dias" value="${cfg.dias_recordatorio}"></div>
-      <p class="tiny">Variables: {nombre} {nombre_completo} {sucursal} {negocio} {peluquero} {dias} {ultimo_corte}${lealtadOn()?' {sellos} {faltan} (sellos de su tarjeta y cuántos le faltan para el corte gratis)':''}</p>
+      <p class="tiny">Variables: {nombre} {nombre_completo} {sucursal} {negocio} {peluquero} {dias} {ultimo_corte}${lealtadOn()?' {sellos} {faltan} (sellos de su tarjeta y cuántos le faltan para el corte gratis)':''}${agendaOn()?' {agenda} (enlace para que aparte su cita). En los mensajes de citas: {fecha} {hora} {servicio} {peluquero}':''}</p>
       <div class="err" id="cfg-err"></div>
       <div class="modal-f"><button class="btn primary" data-act="guardar-cfg">Guardar</button></div>
     </div>`;
@@ -502,11 +514,12 @@ function equipoView(){
   ${op?'<div class="readonly-note">Los cambios de comisiones y precios quedan registrados y el dueño los puede consultar.</div>':''}
   <div class="grid g2">
     ${sucs.map(s=>`<div class="card"><div class="section-h"><h3 style="margin:0">Peluqueros · ${esc(sucName(s))}</h3>${op?`<button class="btn sm" data-act="nuevo-pel">+ Peluquero</button>`:''}</div>
-      ${S.db.peluqueros.filter(p=>p.sucursal_id===s).length ? `<table><tbody>${S.db.peluqueros.filter(p=>p.sucursal_id===s).map(p=>{ const n = S.db.cortes.filter(c=>c.peluquero_id===p.id && enRango(c,mes)).length; return `<tr><td><b>${esc(p.nombre)}</b> ${p.activo?'':'<span class="tag gray">inactivo</span>'}<div class="tiny">${n} cortes este mes</div></td><td><span class="tag ${p.esquema==='fijo'?'warn':''}">${esqTxt(p)}</span></td><td class="num">${op?`<button class="btn sm" data-act="editar-pel" data-id="${p.id}">Editar</button>`:''}</td></tr>`;}).join('')}</tbody></table>` : '<div class="empty">Sin peluqueros todavía.</div>'}
+      ${S.db.peluqueros.filter(p=>p.sucursal_id===s).length ? `<table><tbody>${S.db.peluqueros.filter(p=>p.sucursal_id===s).map(p=>{ const n = S.db.cortes.filter(c=>c.peluquero_id===p.id && enRango(c,mes)).length; return `<tr><td><b>${esc(p.nombre)}</b> ${p.activo?'':'<span class="tag gray">inactivo</span>'}<div class="tiny">${n} cortes este mes${agendaOn() && (p.descanso||[]).length ? ' · descansa '+p.descanso.slice().sort((a,b)=>((a+6)%7)-((b+6)%7)).map(d=>DIAS_C[d]).join(', ') : ''}</div></td><td><span class="tag ${p.esquema==='fijo'?'warn':''}">${esqTxt(p)}</span></td><td class="num">${op?`<button class="btn sm" data-act="editar-pel" data-id="${p.id}">Editar</button>`:''}</td></tr>`;}).join('')}</tbody></table>` : '<div class="empty">Sin peluqueros todavía.</div>'}
     </div>
     <div class="card"><div class="section-h"><h3 style="margin:0">Precios · ${esc(sucName(s))}</h3>${op?'<button class="btn sm" data-act="nuevo-serv">+ Servicio</button>':''}</div>
-      <table><tbody>${S.db.servicios.filter(x=>x.sucursal_id===s).map(x=>`<tr><td>${esc(x.nombre)} ${x.activo?'':'<span class="tag gray">oculto</span>'}${lealtadOn() && x.da_sello===false?' <span class="tag gray">sin sello</span>':''}</td><td class="num"><b>${money(x.precio)}</b></td><td class="num">${op?`<button class="btn sm" data-act="editar-serv" data-id="${x.id}">Editar</button>`:''}</td></tr>`).join('')}</tbody></table>
+      <table><tbody>${S.db.servicios.filter(x=>x.sucursal_id===s).map(x=>`<tr><td>${esc(x.nombre)} ${x.activo?'':'<span class="tag gray">oculto</span>'}${lealtadOn() && x.da_sello===false?' <span class="tag gray">sin sello</span>':''}${agendaOn()?`<div class="tiny">${x.duracion_min} min en la agenda</div>`:''}</td><td class="num"><b>${money(x.precio)}</b></td><td class="num">${op?`<button class="btn sm" data-act="editar-serv" data-id="${x.id}">Editar</button>`:''}</td></tr>`).join('')}</tbody></table>
     </div>
+    ${agendaOn() ? horarioCard(s, op) : ''}
     ${lealtadOn()?(()=>{ const t = tarjeta(s); return `<div class="card"><div class="section-h"><h3 style="margin:0">Tarjeta de lealtad · ${esc(sucName(s))}</h3>${op?'<button class="btn sm" data-act="editar-tarjeta">Editar</button>':''}</div>
       <div class="sellos" style="margin:4px 0 10px">${[...Array(t.n)].map(()=>'<span class="sello on">✂</span>').join('')}<span class="sello regalo on">🎁</span></div>
       <div class="small">Con <b>${t.n}</b> cortes pagados que dan sello, el siguiente es <b>gratis</b>.</div>
@@ -589,9 +602,9 @@ async function guardarCon(btn, errEl, fn, okMsg){
 }
 const reemplazar = (tabla, fila, llave='id') => { const i = S.db[tabla].findIndex(x=>x[llave]===fila[llave]); if (i>=0) S.db[tabla][i] = fila; else S.db[tabla].push(fila); };
 
-function modalCliente(c){
-  const edit = !!c; c = c || {nombre:'', nacimiento:'', telefono:'', notas:''};
-  openModal(edit?'Editar cliente':'Nuevo cliente', `
+function modalCliente(c, opts={}){
+  const edit = !!c; c = c || {nombre:'', nacimiento:'', telefono:'', notas:'', ...(opts.preset||{})};
+  openModal(opts.titulo || (edit?'Editar cliente':'Nuevo cliente'), `${opts.aviso?`<div class="info" style="margin-bottom:12px">${opts.aviso}</div>`:''}
     <div class="field"><label>Nombre completo</label><input type="text" id="f-nombre" value="${esc(c.nombre)}" placeholder="Ej. Juan Pérez López"></div>
     <div class="row"><div class="field"><label>Fecha de nacimiento</label><input type="date" id="f-nac" value="${c.nacimiento}" max="${hoyKey()}"></div>
     <div class="field"><label>WhatsApp (10 dígitos)</label><input type="tel" id="f-tel" value="${esc(c.telefono)}" placeholder="55 1234 5678" inputmode="numeric"></div></div>
@@ -606,23 +619,26 @@ function modalCliente(c){
       const data = {nombre, nacimiento:nac, telefono:tel, notas:$('#f-notas').value.trim()};
       guardarCon($('#f-save'), $('#f-err'), async()=>{
         if (edit) reemplazar('clientes', await api.editar('clientes', c.id, data));
-        else { const n = await api.crear('clientes', {...data, sucursal_id:S.perfil.sucursal_id}); S.db.clientes.push(n); ui.view='clientes'; ui.clienteId=n.id; ui.hist[n.id]=[];
-          if (lealtadOn()) S.db.sellos[n.id] = 0; }
+        else { const n = await api.crear('clientes', {...data, sucursal_id:S.perfil.sucursal_id}); S.db.clientes.push(n); ui.hist[n.id]=[];
+          if (lealtadOn()) S.db.sellos[n.id] = 0;
+          if (opts.onSaved){ closeModal(); opts.onSaved(n); return; }
+          ui.view='clientes'; ui.clienteId=n.id; }
         closeModal();
       }, edit?'Cliente actualizado':'Cliente dado de alta');
   }; });
 }
 
-function modalCorte(clienteId, repetir){
+function modalCorte(clienteId, repetir, opts={}){
   let selected = clienteId ? cliById(clienteId) : null;
   const prev = repetir && selected ? cortesDe(selected.id)[0] : null;
   const misPel = S.db.peluqueros.filter(p=>p.activo && p.sucursal_id===S.perfil.sucursal_id);
   const misServ = S.db.servicios.filter(s=>s.activo && s.sucursal_id===S.perfil.sucursal_id);
   if (!misPel.length || !misServ.length){ toast('Primero da de alta peluqueros y precios en "Equipo y precios".'); ui.view='equipo'; render(); return; }
-  const s0 = (prev && misServ.find(s=>s.id===prev.servicio_id)) || misServ[0];
-  openModal(repetir?'Repetir corte':'Registrar corte', `
+  const s0 = (opts.servicio_id && misServ.find(s=>s.id===opts.servicio_id)) || (prev && misServ.find(s=>s.id===prev.servicio_id)) || misServ[0];
+  const pel0 = opts.peluquero_id || prev?.peluquero_id;
+  openModal(opts.citaId ? 'Registrar corte de la cita' : repetir?'Repetir corte':'Registrar corte', `
     <div class="field"><label>Cliente</label><div id="cli-box"></div><div id="k-leal"></div></div>
-    <div class="row"><div class="field"><label>Peluquero</label><select id="k-pel">${misPel.map(p=>`<option value="${p.id}" ${prev?.peluquero_id===p.id?'selected':''}>${esc(p.nombre)}</option>`).join('')}</select></div>
+    <div class="row"><div class="field"><label>Peluquero</label><select id="k-pel">${misPel.map(p=>`<option value="${p.id}" ${pel0===p.id?'selected':''}>${esc(p.nombre)}</option>`).join('')}</select></div>
       <div class="field"><label>Servicio</label><select id="k-serv">${misServ.map(s=>`<option value="${s.id}" ${s.id===s0.id?'selected':''}>${esc(s.nombre)} · ${money(s.precio)}</option>`).join('')}</select></div></div>
     <div class="field"><label>¿Qué corte se hizo? (para la próxima)</label>
       <div class="chips" id="k-chips">${CHIPS.map(c=>`<button type="button" class="chip">${esc(c)}</button>`).join('')}</div>
@@ -674,7 +690,7 @@ function modalCorte(clienteId, repetir){
       } else {
         box.innerHTML = `<input type="search" id="cli-q" placeholder="Busca por nombre o teléfono…"><div class="pick-list" id="cli-list"></div><button type="button" class="btn ghost sm" style="margin-top:4px" id="cli-new">+ Cliente nuevo</button>`;
         const list = $('#cli-list',box);
-        const draw = q => { q=q.toLowerCase(); const qd = q.replace(/\D/g,''); const r = S.db.clientes.filter(inScope).filter(c=>!q || c.nombre.toLowerCase().includes(q) || (qd && c.telefono.includes(qd))).slice(0,30);
+        const draw = q => { q=q.toLowerCase(); const qd = q.replace(/\D/g,''); const r = S.db.clientes.filter(inScope).filter(c=>!q || c.nombre.toLowerCase().includes(q) || (qd.length>=3 && c.telefono.includes(qd))).slice(0,30);
           list.innerHTML = r.map(c=>`<button type="button" data-pick="${c.id}"><span>${esc(c.nombre)}</span><span class="tiny">${fmtPhone(c.telefono)}</span></button>`).join('') || '<div class="empty small">Sin resultados</div>'; };
         draw(''); $('#cli-q',box).oninput = e=>draw(e.target.value);
         list.onclick = e=>{ const b=e.target.closest('[data-pick]'); if(!b) return; selected=cliById(b.dataset.pick); drawCli(); };
@@ -699,6 +715,7 @@ function modalCorte(clienteId, repetir){
         const n = await api.crear('cortes', fila);
         S.db.cortes.push(n); if (ui.hist[selected.id]) ui.hist[selected.id].unshift(n);
         if (lealtadOn()) S.db.sellos[selected.id] = sellosDe(selected.id) + (n.sello?1:0) - (Number(n.sellos_usados)||0);
+        if (opts.citaId){ try { reemplazar('citas', await api.editar('citas', opts.citaId, {estado:'atendida', corte_id:n.id, cliente_id:selected.id})); } catch(e){ toast(api.traducirError(e)); } }
         closeModal();
         if (!gratis && n.sello && tieneGratis(selected)) setTimeout(()=>modalAvisoGratis(selected), 250);
       }, gratis ? 'Corte gratis registrado 🎁' : 'Corte registrado');
@@ -713,6 +730,7 @@ function modalPeluquero(p){
     <div class="row"><div class="field"><label>¿Cómo se le paga?</label><select id="p-esq"><option value="porcentaje" ${p.esquema==='porcentaje'?'selected':''}>Porcentaje de cada corte</option><option value="fijo" ${p.esquema==='fijo'?'selected':''}>Monto fijo por corte</option></select></div>
     <div class="field"><label id="p-vl">${p.esquema==='fijo'?'Monto por corte ($)':'Porcentaje (%)'}</label><input type="number" id="p-val" min="0" value="${Number(p.valor)}"></div></div>
     ${edit?`<div class="field"><label>Estado</label><select id="p-act"><option value="1" ${p.activo?'selected':''}>Activo</option><option value="0" ${!p.activo?'selected':''}>Inactivo (ya no trabaja aquí)</option></select></div>`:''}
+    ${agendaOn()?`<div class="field"><label>Días de descanso (no se le agendan citas)</label><div class="dias-chk" id="p-desc">${[1,2,3,4,5,6,0].map(d=>`<label><input type="checkbox" value="${d}" ${(p.descanso||[]).includes(d)?'checked':''}> ${DIAS_C[d]}</label>`).join('')}</div></div>`:''}
     <p class="tiny">El cambio aplica a los cortes nuevos. Los cortes ya registrados conservan su comisión.</p>
     <div class="err" id="p-err"></div>
     <div class="modal-f"><button class="btn" data-act="cerrar">Cancelar</button><button class="btn primary" id="p-save">Guardar</button></div>`,
@@ -721,6 +739,7 @@ function modalPeluquero(p){
       const err = !nombre ? 'Falta el nombre.' : !(valor>0) ? 'Indica el valor del pago.' : esquema==='porcentaje' && valor>100 ? 'El porcentaje no puede pasar de 100.' : '';
       if (err){ $('#p-err').textContent=err; return; }
       const data = {nombre, esquema, valor, activo: edit ? $('#p-act').value==='1' : true};
+      if (agendaOn()) data.descanso = [...document.querySelectorAll('#p-desc input:checked')].map(x=>Number(x.value));
       guardarCon($('#p-save'), $('#p-err'), async()=>{
         if (edit) reemplazar('peluqueros', await api.editar('peluqueros', p.id, data)); else S.db.peluqueros.push(await api.crear('peluqueros', {...data, sucursal_id:S.perfil.sucursal_id}));
         closeModal();
@@ -732,13 +751,17 @@ function modalServicio(s){
     <div class="field"><label>Servicio</label><input type="text" id="s-nombre" value="${esc(s.nombre)}"></div>
     <div class="row"><div class="field"><label>Precio</label><input type="number" id="s-precio" min="0" value="${s.precio}"></div>
     ${edit?`<div class="field"><label>Mostrar al registrar cortes</label><select id="s-act"><option value="1" ${s.activo?'selected':''}>Sí</option><option value="0" ${!s.activo?'selected':''}>No (ocultar)</option></select></div>`:''}</div>
+    ${agendaOn()?`<div class="field" style="max-width:260px"><label>Duración en la agenda (minutos)</label><input type="number" id="s-dur" min="5" max="240" step="5" value="${s.duracion_min||30}"></div>`:''}
     ${lealtadOn()?`<div class="field"><label>¿Da sello en la tarjeta de lealtad?</label><select id="s-sello"><option value="1" ${s.da_sello!==false?'selected':''}>Sí, suma un sello</option><option value="0" ${s.da_sello===false?'selected':''}>No da sello</option></select></div>`:''}
     <div class="err" id="s-err"></div>
     <div class="modal-f"><button class="btn" data-act="cerrar">Cancelar</button><button class="btn primary" id="s-save">Guardar</button></div>`,
   m=>{ $('#s-save',m).onclick=()=>{ const nombre=$('#s-nombre').value.trim(), precio=Number($('#s-precio').value);
     if(!nombre||!(precio>0)){ $('#s-err').textContent='Completa nombre y precio.'; return; }
+    const dur = agendaOn() ? Number($('#s-dur').value) : null;
+    if (agendaOn() && !(Number.isInteger(dur) && dur>=5 && dur<=240)){ $('#s-err').textContent='La duración debe ser entre 5 y 240 minutos.'; return; }
     const data = {nombre, precio, activo: edit ? $('#s-act').value==='1' : true};
     if (lealtadOn()) data.da_sello = $('#s-sello').value==='1';
+    if (agendaOn()) data.duracion_min = dur;
     guardarCon($('#s-save'), $('#s-err'), async()=>{
       if (edit) reemplazar('servicios', await api.editar('servicios', s.id, data));
       else S.db.servicios.push(await api.crear('servicios', {...data, sucursal_id:S.perfil.sucursal_id, orden:S.db.servicios.length+1}));
@@ -790,6 +813,512 @@ function modalAjuste(p){
       }, 'Ajuste guardado'); }; });
 }
 
+// =====================================================================
+//  AGENDA DE CITAS
+//  Encargado: agenda por día y peluquero.  Dueño: consulta.
+//  Clientes: página pública #agendar (sin cuenta).
+// =====================================================================
+const agendaOn = () => !!(S.db && Array.isArray(S.db.citas) && Array.isArray(S.db.horarios));
+const DIAS_L = ['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
+const DIAS_C = ['dom','lun','mar','mié','jue','vie','sáb'];
+const MESES_L = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+const minDe = h => { const [a,b] = String(h||'0:0').split(':').map(Number); return a*60 + (b||0); };
+const hhmm = m => `${pad(Math.floor(m/60))}:${pad(m%60)}`;
+const nowMin = () => { const d = new Date(); return d.getHours()*60 + d.getMinutes(); };
+const dowKey = k => parseKey(k).getDay();
+const fmtLargo = k => { const d = parseKey(k); return `${DIAS_L[d.getDay()]} ${d.getDate()} de ${MESES_L[d.getMonth()]}`; };
+const fmtCorto = k => { const d = parseKey(k); return `${DIAS_C[d.getDay()]} ${d.getDate()} ${MESES[d.getMonth()]}`; };
+const horarioDe = (s, k) => S.db.horarios.find(h=>h.sucursal_id===s && h.dia===dowKey(k));
+const linkAgenda = s => `${location.origin}${location.pathname}#agendar-${s}`;
+const ESTADOS = { agendada:['Por confirmar','warn'], confirmada:['Confirmada','ok'], atendida:['Atendida','gray'], no_vino:['No vino','red'], cancelada:['Cancelada','gray'] };
+const tagEstado = e => `<span class="tag ${ESTADOS[e][1]}">${ESTADOS[e][0]}</span>`;
+const OCUPA = c => ['agendada','confirmada','atendida'].includes(c.estado);
+const porHora = (a,b) => (a.fecha+a.hora).localeCompare(b.fecha+b.hora);
+const nuevasEnLinea = (filtro=inScope) => agendaOn() ? S.db.citas.filter(filtro).filter(c=>c.origen==='cliente' && c.estado==='agendada' && c.fecha>=hoyKey()).length : 0;
+const negocioDe = s => cfgDe(s).negocio || 'Barbería';
+
+// ---------- Vista de agenda ----------
+function agendaView(){
+  if (!ui.agFecha) ui.agFecha = hoyKey();
+  const k = ui.agFecha; const op = puedeOperar();
+  const sucs = scopeSuc() ? [scopeSuc()] : S.db.sucursales.map(s=>s.id);
+  const delDia = S.db.citas.filter(inScope).filter(c=>c.fecha===k);
+  const cuenta = e => delDia.filter(c=>c.estado===e).length;
+  const activas = delDia.filter(OCUPA);
+  const nuevas = op ? S.db.citas.filter(inScope).filter(c=>c.origen==='cliente' && c.estado==='agendada' && c.fecha>=hoyKey()).sort(porHora) : [];
+  const modo = ui.agModo || (window.innerWidth < 700 ? 'lista' : 'grid');
+  const controles = `<div class="ag-nav">
+      <button class="btn sm" data-ag="dia" data-d="-1" aria-label="Día anterior">‹</button>
+      <button class="btn sm ${k===hoyKey()?'dark':''}" data-ag="dia" data-d="0">Hoy</button>
+      <button class="btn sm" data-ag="dia" data-d="1" aria-label="Día siguiente">›</button>
+      <input type="date" id="ag-fecha" value="${k}" style="width:auto">
+      <div class="seg" style="margin-left:auto">${[['grid','Por peluquero'],['lista','Lista']].map(([m,l])=>`<button class="${modo===m?'on':''}" data-ag="modo" data-m="${m}">${l}</button>`).join('')}</div>
+    </div>`;
+  const resumen = `<div class="ag-resumen">
+      <span><b>${activas.length}</b> citas</span><span>${cuenta('confirmada')} confirmadas</span><span>${cuenta('agendada')} por confirmar</span>
+      <span>${cuenta('atendida')} atendidas</span><span>${cuenta('no_vino')} no vinieron</span><span>🌐 ${delDia.filter(c=>c.origen==='cliente' && c.estado!=='cancelada').length} en línea</span></div>`;
+  const avisoNuevas = nuevas.length ? `<div class="info" style="margin-bottom:12px">🌐 <b>${nuevas.length} cita${nuevas.length===1?'':'s'} nueva${nuevas.length===1?'':'s'} apartada${nuevas.length===1?'':'s'} en línea</b> por confirmar:
+      ${nuevas.slice(0,6).map(c=>`<a href="#" class="ag-link" data-ag="ver" data-id="${c.id}">${fmtCorto(c.fecha)} ${c.hora} · ${esc(c.nombre)}</a>`).join(' · ')}${nuevas.length>6?' …':''}</div>` : '';
+  const cuerpo = sucs.map(s => {
+    const h = horarioDe(s, k); const cerrado = !h || !h.abierto;
+    const titulo = sucs.length > 1 ? `<h3 style="margin:0 0 10px">Sucursal ${esc(sucName(s))}</h3>` : '';
+    const nota = cerrado ? `<div class="readonly-note">La sucursal está cerrada este día${op?' (el horario se cambia en Equipo y precios)':''}.${delDia.some(c=>c.sucursal_id===s && OCUPA(c))?' Aun así hay citas registradas.':''}</div>` : '';
+    return `<div class="card section">${titulo}${nota}${modo==='grid' ? gridHtml(s, k) : listaHtml(delDia.filter(c=>c.sucursal_id===s))}</div>`;
+  }).join('');
+  const otras = delDia.filter(c=>!OCUPA(c));
+  const canceladas = modo==='grid' && otras.length ? `<div class="card section"><h3>No vinieron o canceladas</h3>${otras.sort(porHora).map(c=>`<div class="msg" style="padding:8px 0"><div><a href="#" class="ag-link" data-ag="ver" data-id="${c.id}"><b>${c.hora}</b> ${esc(c.nombre)}</a> <span class="small muted">· ${esc(c.servicio)} con ${esc(firstName(pelName(c.peluquero_id)))}</span></div><div>${tagEstado(c.estado)}</div></div>`).join('')}</div>` : '';
+  return header('Agenda', `${fmtLargo(k)}${k===hoyKey()?' · hoy':''}`,
+      `<button class="btn" data-ag="enlace">🔗 Enlace para clientes</button><button class="btn primary" data-ag="nueva">+ Nueva cita</button>`)
+    + avisoNuevas + controles + resumen + cuerpo + canceladas
+    + (op ? `<p class="tiny" style="margin-top:10px">${modo==='grid' ? 'Toca un espacio vacío para apartar una cita en ese horario, o una cita para confirmarla, moverla o registrar el corte.' : 'Toca una cita para confirmarla, moverla o registrar el corte.'}</p>` : '');
+}
+
+function gridHtml(s, k){
+  const op = puedeOperar(); const h = horarioDe(s, k); const dow = dowKey(k);
+  const cs = S.db.citas.filter(c=>c.sucursal_id===s && c.fecha===k && OCUPA(c));
+  const pels = S.db.peluqueros.filter(p=>p.sucursal_id===s && (p.activo || cs.some(c=>c.peluquero_id===p.id)));
+  if (!pels.length) return '<div class="empty">Sin peluqueros. Dalos de alta en Equipo y precios.</div>';
+  let ini = h && h.abierto ? minDe(h.abre) : 600, fin = h && h.abierto ? minDe(h.cierra) : 1200;
+  cs.forEach(c=>{ ini = Math.min(ini, minDe(c.hora)); fin = Math.max(fin, minDe(c.fin)); });
+  ini = Math.floor(ini/60)*60; fin = Math.min(24*60, Math.ceil(fin/60)*60);
+  const R = (fin - ini) / 15, FILA = 22, CAB = 42;
+  const ahora = nowMin(); const esHoy = k===hoyKey(); const pasado = k < hoyKey();
+  let html = `<div class="ag-wrap"><div class="ag-grid" style="grid-template-columns:54px repeat(${pels.length}, minmax(128px,1fr));grid-template-rows:${CAB}px repeat(${R}, ${FILA}px)">`;
+  html += `<div class="ag-head ag-corner"></div>` + pels.map((p,i)=>`<div class="ag-head" style="grid-column:${i+2}"><b>${esc(firstName(p.nombre))}</b>${(p.descanso||[]).includes(dow)?'<span class="tiny">descansa hoy</span>':!p.activo?'<span class="tiny">inactivo</span>':''}</div>`).join('');
+  for (let r=0; r<R; r++){
+    const m = ini + r*15;
+    if (m % 30 === 0) html += `<div class="ag-time ${m%60?'media':''} ${r===0?'primera':''}" style="grid-row:${r+2}">${hhmm(m)}</div>`;
+    pels.forEach((p,i)=>{
+      const fuera = !h || !h.abierto || m < minDe(h.abre) || m >= minDe(h.cierra) || (p.descanso||[]).includes(dow) || !p.activo;
+      const ya = pasado || (esHoy && m + 15 <= ahora);
+      html += `<div class="ag-cell ${m%60===0?'hr':''} ${fuera?'off':''} ${ya?'past':''}" style="grid-row:${r+2};grid-column:${i+2}"${op && !ya ? ` data-ag="slot" data-pel="${p.id}" data-h="${hhmm(m)}" title="Apartar ${hhmm(m)} con ${esc(firstName(p.nombre))}"` : ''}></div>`;
+    });
+  }
+  cs.forEach(c=>{
+    const i = pels.findIndex(p=>p.id===c.peluquero_id); if (i < 0) return;
+    const r0 = Math.floor((minDe(c.hora) - ini) / 15), span = Math.max(1, Math.ceil(c.duracion_min / 15));
+    const cli = c.cliente_id ? cliById(c.cliente_id) : null;
+    html += `<div class="ag-cita st-${c.estado}" style="grid-row:${r0+2} / span ${span};grid-column:${i+2}" data-ag="ver" data-id="${c.id}" title="${c.hora}–${c.fin} · ${esc(c.nombre)} · ${esc(c.servicio)}">
+      <div class="ag-c1"><b>${c.hora}</b> ${esc(c.nombre)}${c.origen==='cliente'?' <span title="Apartada en línea">🌐</span>':''}${cli && tieneGratis(cli)?' 🎁':''}</div>
+      ${span>1?`<div class="ag-c2">${esc(c.servicio)} · ${ESTADOS[c.estado][0]}</div>`:''}</div>`;
+  });
+  if (esHoy && ahora >= ini && ahora <= fin) html += `<div class="ag-now" style="top:${CAB + (ahora-ini)/15*FILA}px"><span>${hhmm(ahora)}</span></div>`;
+  return html + '</div></div>';
+}
+
+function listaHtml(cs){
+  if (!cs.length) return '<div class="empty">No hay citas este día.</div>';
+  return `<div class="tbl-wrap ag-lista"><table><thead><tr><th>Hora</th><th>Cliente</th><th>Servicio</th><th>Peluquero</th><th class="num">Estado</th></tr></thead><tbody>
+    ${cs.slice().sort(porHora).map(c=>{ const cli = c.cliente_id ? cliById(c.cliente_id) : null; return `<tr class="click ${OCUPA(c)?'':'apagada'}" data-ag="ver" data-id="${c.id}">
+      <td><b>${c.hora}</b><div class="tiny">a ${c.fin}</div></td>
+      <td><b>${esc(c.nombre)}</b>${c.origen==='cliente'?' <span title="Apartada en línea">🌐</span>':''}${cli?tagGratis(cli):''}<div class="tiny">${fmtPhone(c.telefono)}</div></td>
+      <td class="small">${esc(c.servicio)}<div class="tiny">${c.duracion_min} min</div></td>
+      <td class="small">${esc(pelName(c.peluquero_id))}${c.cualquiera?'<div class="tiny">pidió el que esté libre</div>':''}</td>
+      <td class="num">${tagEstado(c.estado)}</td></tr>`; }).join('')}
+  </tbody></table></div>`;
+}
+
+// ---------- Detalle de una cita ----------
+function clienteDeCita(c){ return c.cliente_id ? cliById(c.cliente_id) : S.db.clientes.find(x=>x.sucursal_id===c.sucursal_id && x.telefono===c.telefono); }
+function modalVerCita(id){
+  const c = S.db.citas.find(x=>x.id===id); if (!c) return;
+  const op = puedeOperar(); const cli = clienteDeCita(c);
+  const viva = ['agendada','confirmada'].includes(c.estado);
+  const yaLlego = c.fecha <= hoyKey();
+  let acciones = '';
+  if (op && viva){
+    acciones = `<div class="cita-acciones">
+      ${yaLlego ? `<button class="btn primary" data-ag="llego" data-id="${c.id}">✅ Llegó · registrar corte</button>` : ''}
+      ${c.estado==='agendada' ? `<button class="btn" data-ag="estado" data-e="confirmada" data-id="${c.id}">Confirmar</button>` : ''}
+      <button class="btn" data-ag="mover" data-id="${c.id}">Mover / editar</button>
+      <a class="btn wa" href="${waLink(c.telefono)}" target="_blank" rel="noopener">WhatsApp</a>
+      ${yaLlego ? `<button class="btn ghost" data-ag="estado" data-e="no_vino" data-id="${c.id}">No vino</button>` : ''}
+      <button class="btn ghost" data-ag="cancelar" data-id="${c.id}">Cancelar cita</button></div>`;
+  } else if (op && !viva && c.estado!=='atendida' && c.fecha >= hoyKey()){
+    acciones = `<div class="cita-acciones"><button class="btn" data-ag="estado" data-e="agendada" data-id="${c.id}">Reactivar cita</button></div>`;
+  }
+  openModal('Cita', `
+    <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start">
+      <div><h3 style="margin:0">${esc(c.nombre)}</h3><div class="small muted">📱 ${fmtPhone(c.telefono)}</div></div>${tagEstado(c.estado)}</div>
+    <div class="cita-info">
+      <div>📅 <b>${fmtLargo(c.fecha)}</b> · ${c.hora} a ${c.fin}</div>
+      <div>✂️ ${esc(c.servicio)} (${c.duracion_min} min) con <b>${esc(pelName(c.peluquero_id))}</b>${c.cualquiera?' <span class="tiny">· pidió "el que esté libre"</span>':''}</div>
+      <div>${c.origen==='cliente' ? '🌐 Apartada en línea por el cliente' : '📞 Apartada por el encargado'}${!scopeSuc()?` · Sucursal ${esc(sucName(c.sucursal_id))}`:''}</div>
+      ${c.notas ? `<div>📝 ${esc(c.notas)}</div>` : ''}
+      ${cli ? `<div>👤 Cliente registrado${tagGratis(cli)} · <a href="#" class="ag-link" data-ag="historial" data-cid="${cli.id}">ver historial</a></div>`
+            : `<div class="tiny">Todavía no está registrado como cliente. Al llegar se le piden sus datos.</div>`}
+      ${c.estado==='atendida' && c.corte_id ? '<div>✅ Corte registrado</div>' : ''}
+    </div>
+    <div class="err" id="cv-err"></div>${acciones}`);
+}
+async function cambiarEstadoCita(id, estado, btn){
+  const msg = {confirmada:'Cita confirmada', no_vino:'Marcada como "no vino"', cancelada:'Cita cancelada', agendada:'Cita reactivada'}[estado];
+  guardarCon(btn, $('#cv-err'), async()=>{ reemplazar('citas', await api.editar('citas', id, {estado})); closeModal(); }, msg);
+}
+function llegoCita(id){
+  const c = S.db.citas.find(x=>x.id===id); if (!c) return;
+  const seguir = async cliente => {
+    if (c.cliente_id !== cliente.id){
+      try { reemplazar('citas', await api.editar('citas', c.id, {cliente_id: cliente.id})); }
+      catch(e){ toast(api.traducirError(e)); return; }
+    }
+    closeModal();
+    modalCorte(cliente.id, false, {peluquero_id:c.peluquero_id, servicio_id:c.servicio_id, citaId:c.id});
+  };
+  const cli = clienteDeCita(c);
+  if (cli) { seguir(cli); return; }
+  closeModal();
+  modalCliente(null, { preset:{nombre:c.nombre, telefono:c.telefono}, titulo:'Registrar al cliente',
+    aviso:'Es su primera visita: completa sus datos para guardar su historial y felicitarlo en su cumpleaños.', onSaved: n => seguir(n) });
+}
+
+// ---------- Nueva cita / mover ----------
+function modalCita(cita, preset={}){
+  const edit = !!cita; const s = S.perfil.sucursal_id;
+  const misPel = S.db.peluqueros.filter(p=>p.activo && p.sucursal_id===s);
+  const misServ = S.db.servicios.filter(x=>x.activo && x.sucursal_id===s);
+  if (!misPel.length || !misServ.length){ toast('Primero da de alta peluqueros y precios en "Equipo y precios".'); ui.view='equipo'; render(); return; }
+  let cli = edit && cita.cliente_id ? cliById(cita.cliente_id) : null;
+  let manual = edit && !cli ? {nombre:cita.nombre, telefono:cita.telefono} : null;
+  const st = {
+    fecha: edit ? cita.fecha : (preset.fecha || (ui.agFecha && ui.agFecha >= hoyKey() ? ui.agFecha : hoyKey())),
+    serv: edit ? cita.servicio_id : misServ[0].id,
+    pel: edit ? cita.peluquero_id : (preset.pel || ''),
+    hora: edit ? cita.hora : (preset.hora || ''), autoPel: null, libres: [],
+  };
+  openModal(edit ? 'Mover o editar cita' : 'Nueva cita', `
+    <div class="field"><label>Cliente</label><div id="ci-cli"></div></div>
+    <div class="row">
+      <div class="field"><label>Servicio</label><select id="ci-serv">${misServ.map(x=>`<option value="${x.id}" ${x.id===st.serv?'selected':''}>${esc(x.nombre)} · ${x.duracion_min} min · ${money(x.precio)}</option>`).join('')}</select></div>
+      <div class="field"><label>Peluquero</label><select id="ci-pel"><option value="">El que esté libre</option>${misPel.map(p=>`<option value="${p.id}" ${p.id===st.pel?'selected':''}>${esc(p.nombre)}</option>`).join('')}</select></div>
+    </div>
+    <div class="field" style="max-width:220px"><label>Día</label><input type="date" id="ci-fecha" value="${st.fecha}" min="${hoyKey()}"></div>
+    <div class="field"><label>Horario</label><div id="ci-horas" class="horas"></div>
+      <div class="tiny" style="margin-top:6px">¿Otra hora fuera de la lista? <input type="time" id="ci-otra" step="300" style="width:auto;padding:4px 8px;display:inline-block"></div>
+      <div class="small" id="ci-sel" style="margin-top:6px"></div></div>
+    <div class="field"><label>Notas (opcional)</label><input type="text" id="ci-notas" value="${esc(edit?cita.notas:'')}" placeholder="Ej. viene con su hijo, quiere diseño…"></div>
+    <div class="err" id="ci-err"></div>
+    <div class="modal-f"><button class="btn" data-act="cerrar">Cancelar</button><button class="btn primary" id="ci-save">${edit?'Guardar cambios':'Apartar cita'}</button></div>`,
+  m => {
+    const box = $('#ci-cli', m);
+    const drawCli = () => {
+      if (cli){
+        box.innerHTML = `<div class="picked"><div><b>${esc(cli.nombre)}</b>${tagGratis(cli)}<div class="tiny">${fmtPhone(cli.telefono)}</div></div><button type="button" class="btn ghost sm" id="ci-x">Cambiar</button></div>`;
+        $('#ci-x', box).onclick = () => { cli = null; drawCli(); };
+      } else if (manual){
+        box.innerHTML = `<div class="row" style="margin:0"><div class="field" style="margin:0"><input type="text" id="ci-nom" placeholder="Nombre del cliente" value="${esc(manual.nombre)}"></div>
+          <div class="field" style="margin:0"><input type="tel" id="ci-tel" placeholder="WhatsApp (10 dígitos)" inputmode="numeric" value="${esc(manual.telefono)}"></div></div>
+          <button type="button" class="btn ghost sm" style="margin-top:4px" id="ci-buscar">Buscar entre los clientes registrados</button>`;
+        $('#ci-nom', box).oninput = e => manual.nombre = e.target.value; $('#ci-tel', box).oninput = e => manual.telefono = e.target.value;
+        $('#ci-buscar', box).onclick = () => { manual = null; drawCli(); };
+      } else {
+        box.innerHTML = `<input type="search" id="ci-q" placeholder="Busca por nombre o teléfono…"><div class="pick-list" id="ci-list"></div>
+          <button type="button" class="btn ghost sm" style="margin-top:4px" id="ci-nuevo">+ No está registrado (solo nombre y WhatsApp)</button>`;
+        const list = $('#ci-list', box);
+        const draw = q => { q = q.toLowerCase(); const qd = q.replace(/\D/g,''); const r = S.db.clientes.filter(c=>c.sucursal_id===s).filter(c=>!q || c.nombre.toLowerCase().includes(q) || (qd.length>=3 && c.telefono.includes(qd))).slice(0,30);
+          list.innerHTML = r.map(c=>`<button type="button" data-pick="${c.id}"><span>${esc(c.nombre)}</span><span class="tiny">${fmtPhone(c.telefono)}</span></button>`).join('') || '<div class="empty small">Sin resultados</div>'; };
+        draw(''); $('#ci-q', box).oninput = e => draw(e.target.value);
+        list.onclick = e => { const b = e.target.closest('[data-pick]'); if (!b) return; cli = cliById(b.dataset.pick); drawCli(); };
+        $('#ci-nuevo', box).onclick = () => { const q = $('#ci-q', box).value.trim(); manual = /\d{6,}/.test(q) ? {nombre:'', telefono:q.replace(/\D/g,'')} : {nombre:q, telefono:''}; drawCli(); };
+      }
+    };
+    const pintarSel = () => {
+      const pelFinal = st.pel || st.autoPel;
+      $('#ci-sel').innerHTML = st.hora ? `Horario elegido: <b>${fmtCorto(st.fecha)} a las ${st.hora}</b>${pelFinal?` con <b>${esc(pelName(pelFinal))}</b>`:''}` : '';
+      [...document.querySelectorAll('#ci-horas .hora')].forEach(b=>b.classList.toggle('on', b.dataset.h===st.hora));
+    };
+    const elegirAuto = libres => { // "el que esté libre": el que tenga menos citas ese día
+      const n = id => S.db.citas.filter(c=>c.peluquero_id===id && c.fecha===st.fecha && OCUPA(c)).length;
+      return libres.slice().sort((a,b)=>n(a)-n(b))[0] || null;
+    };
+    let pedido = 0;
+    const cargarHoras = async () => {
+      const yo = ++pedido; const cont = $('#ci-horas'); cont.innerHTML = '<span class="tiny">Buscando horarios libres…</span>';
+      try {
+        const filas = await api.rpc('agenda_disponibilidad', {p_sucursal:s, p_fecha:st.fecha, p_servicio:st.serv, p_peluquero:st.pel || null});
+        if (yo !== pedido) return;
+        st.libres = filas;
+        const actual = edit && st.fecha===cita.fecha && (!st.pel || st.pel===cita.peluquero_id) && !filas.some(f=>f.hora===cita.hora) ? [{hora:cita.hora, peluqueros:[cita.peluquero_id], actual:true}] : [];
+        const todas = actual.concat(filas).sort((a,b)=>a.hora.localeCompare(b.hora));
+        const h = horarioDe(s, st.fecha);
+        cont.innerHTML = todas.length ? todas.map(f=>`<button type="button" class="hora ${f.actual?'actual':''}" data-h="${f.hora}">${f.hora}${f.actual?' (actual)':''}</button>`).join('')
+          : `<span class="tiny">${!h || !h.abierto ? 'La sucursal está cerrada ese día.' : 'No hay horarios libres ese día para este servicio. Prueba otro día, otro peluquero o escribe otra hora.'}</span>`;
+        cont.onclick = e => { const b = e.target.closest('.hora'); if (!b) return; st.hora = b.dataset.h; $('#ci-otra').value='';
+          const f = todas.find(x=>x.hora===st.hora); st.autoPel = st.pel ? null : (f.actual ? cita.peluquero_id : elegirAuto(f.peluqueros)); pintarSel(); };
+        if (st.hora && !todas.some(f=>f.hora===st.hora) && !$('#ci-otra').value){ if (!(edit && st.hora===cita.hora)) st.hora = ''; }
+        if (st.hora && !st.pel){ const f = todas.find(x=>x.hora===st.hora); st.autoPel = f ? (f.actual ? cita.peluquero_id : elegirAuto(f.peluqueros)) : null; }
+        pintarSel();
+      } catch(e){ if (yo===pedido) cont.innerHTML = `<span class="err">${esc(api.traducirError(e))}</span>`; }
+    };
+    $('#ci-serv', m).onchange = e => { st.serv = e.target.value; cargarHoras(); };
+    $('#ci-pel', m).onchange = e => { st.pel = e.target.value; st.autoPel = null; cargarHoras(); };
+    $('#ci-fecha', m).onchange = e => { st.fecha = e.target.value; st.hora = ''; cargarHoras(); };
+    $('#ci-otra', m).oninput = e => { st.hora = e.target.value; st.autoPel = null; pintarSel(); };
+    drawCli(); cargarHoras();
+    $('#ci-save', m).onclick = () => {
+      let nombre, telefono, cliente_id = null;
+      if (cli){ nombre = cli.nombre; telefono = cli.telefono; cliente_id = cli.id; }
+      else if (manual){ nombre = String(manual.nombre||'').trim().replace(/\s+/g,' '); telefono = String(manual.telefono||'').replace(/\D/g,'').replace(/^52(?=\d{10}$)/,'');
+        const existe = S.db.clientes.find(c=>c.sucursal_id===s && c.telefono===telefono); if (existe) cliente_id = existe.id; }
+      const pelFinal = st.pel || st.autoPel;
+      const err = !cli && !manual ? 'Elige al cliente o captura su nombre y WhatsApp.'
+        : nombre.length < 2 ? 'Escribe el nombre del cliente.' : !/^\d{10}$/.test(telefono) ? 'El WhatsApp debe tener 10 dígitos.'
+        : !st.fecha || st.fecha < hoyKey() ? 'Elige un día de hoy en adelante.' : !st.hora ? 'Elige un horario.'
+        : !pelFinal ? 'Para una hora fuera de la lista, elige el peluquero.' : '';
+      if (err){ $('#ci-err').textContent = err; return; }
+      const fila = {nombre, telefono, cliente_id, peluquero_id:pelFinal, servicio_id:st.serv, fecha:st.fecha, hora:st.hora, notas:$('#ci-notas').value.trim()};
+      guardarCon($('#ci-save'), $('#ci-err'), async () => {
+        if (edit) reemplazar('citas', await api.editar('citas', cita.id, fila));
+        else S.db.citas.push(await api.crear('citas', {...fila, sucursal_id:s}));
+        ui.view = 'agenda'; ui.agFecha = st.fecha; closeModal();
+      }, edit ? 'Cita actualizada' : 'Cita apartada');
+    };
+  });
+}
+
+// ---------- Enlace para que los clientes agenden ----------
+function modalEnlace(){
+  const sucs = scopeSuc() ? [scopeSuc()] : S.db.sucursales.map(s=>s.id);
+  openModal('Enlace para agendar', `
+    <p style="margin-top:0">Los clientes abren este enlace, eligen servicio, peluquero, día y hora, y su cita aparece aquí en la agenda. No necesitan cuenta.</p>
+    ${sucs.map(s=>{ const url = linkAgenda(s); const txt = `¡Aparta tu cita en ${negocioDe(s)} ${sucName(s)}! 💈 Elige día y hora aquí: ${url}`; return `
+      <div class="enlace"><div class="small" style="font-weight:700">Sucursal ${esc(sucName(s))}</div>
+        <input type="text" readonly value="${esc(url)}" onclick="this.select()">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <button class="btn sm" data-ag="copiar" data-url="${esc(url)}">Copiar enlace</button>
+          <a class="btn wa sm" href="https://wa.me/?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">Compartir por WhatsApp</a>
+          <a class="btn ghost sm" href="${esc(url)}" target="_blank" rel="noopener">Ver la página</a></div></div>`; }).join('')}
+    <p class="tiny">Tip: ponlo en la biografía de Instagram o Facebook. También puedes usar <b>{agenda}</b> en el mensaje de recordatorio de WhatsApp para que se incluya solo.</p>
+    <div class="modal-f"><button class="btn primary" data-act="cerrar">Listo</button></div>`);
+}
+
+// ---------- Horario de la sucursal (Equipo y precios) ----------
+function horarioCard(s, op){
+  const hs = S.db.horarios.filter(h=>h.sucursal_id===s).sort((a,b)=>((a.dia+6)%7)-((b.dia+6)%7));
+  return `<div class="card"><div class="section-h"><h3 style="margin:0">Horario y citas · ${esc(sucName(s))}</h3>${op?'<button class="btn sm" data-ag="horario">Editar</button>':''}</div>
+    <table><tbody>${hs.map(h=>`<tr><td>${DIAS_L[h.dia]}</td><td class="num">${h.abierto ? `${h.abre} a ${h.cierra}` : '<span class="tag gray">Cerrado</span>'}</td></tr>`).join('')}</tbody></table>
+    <p class="tiny" style="margin-top:8px">La página para agendar solo ofrece horarios dentro de este horario, según la duración de cada servicio y los descansos de cada peluquero.</p>
+    ${op?'<button class="btn sm" data-ag="enlace">🔗 Enlace para clientes</button>':''}</div>`;
+}
+function modalHorario(){
+  const s = S.perfil.sucursal_id;
+  const hs = S.db.horarios.filter(h=>h.sucursal_id===s).sort((a,b)=>((a.dia+6)%7)-((b.dia+6)%7));
+  openModal('Horario de la sucursal', `
+    <table class="horario-edit"><tbody>${hs.map(h=>`<tr data-dia="${h.dia}">
+      <td><label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" class="h-ab" ${h.abierto?'checked':''}> ${DIAS_L[h.dia]}</label></td>
+      <td><input type="time" class="h-de" value="${h.abre}" step="900"></td><td class="tiny">a</td><td><input type="time" class="h-a" value="${h.cierra}" step="900"></td></tr>`).join('')}</tbody></table>
+    <p class="tiny">Desmarca los días que no abren. Las citas ya apartadas no se borran si cambias el horario.</p>
+    <div class="err" id="h-err"></div>
+    <div class="modal-f"><button class="btn" data-act="cerrar">Cancelar</button><button class="btn primary" id="h-save">Guardar horario</button></div>`,
+  m => { $('#h-save', m).onclick = () => {
+    const filas = [...m.querySelectorAll('tr[data-dia]')].map(tr=>({dia:Number(tr.dataset.dia), abierto:tr.querySelector('.h-ab').checked, abre:tr.querySelector('.h-de').value, cierra:tr.querySelector('.h-a').value}));
+    const mal = filas.find(f=>f.abierto && (!f.abre || !f.cierra || f.cierra <= f.abre));
+    if (mal){ $('#h-err').textContent = `Revisa el ${DIAS_L[mal.dia].toLowerCase()}: la hora de cierre debe ser después de la de apertura.`; return; }
+    guardarCon($('#h-save'), $('#h-err'), async () => {
+      for (const f of filas){
+        const a = S.db.horarios.find(h=>h.sucursal_id===s && h.dia===f.dia);
+        if (a && a.abierto===f.abierto && a.abre===f.abre && a.cierra===f.cierra) continue;
+        reemplazarHorario(await api.editarDonde('horarios', {sucursal_id:s, dia:f.dia}, {abierto:f.abierto, abre:f.abre, cierra:f.cierra}));
+      }
+      closeModal();
+    }, 'Horario guardado');
+  }; });
+}
+function reemplazarHorario(h){ const i = S.db.horarios.findIndex(x=>x.sucursal_id===h.sucursal_id && x.dia===h.dia); if (i>=0) S.db.horarios[i] = h; else S.db.horarios.push(h); }
+
+// ---------- WhatsApp: recordatorios de citas ----------
+function avisosCitas(filtro=inScope){
+  if (!agendaOn()) return {antes:[], hoy:[]};
+  const hoy = hoyKey(), manana = dkey(addDays(todayDate(), 1)), ahora = nowMin();
+  const vivas = S.db.citas.filter(filtro).filter(c=>['agendada','confirmada'].includes(c.estado));
+  return { antes: vivas.filter(c=>c.fecha===manana && !c.avisado_antes).sort(porHora),
+           hoy:   vivas.filter(c=>c.fecha===hoy && !c.avisado_hoy && minDe(c.hora) > ahora).sort(porHora) };
+}
+function textoCita(c, cual){
+  const cfg = cfgDe(c.sucursal_id);
+  const tpl = cual==='antes' ? (cfg.plantilla_cita_antes || 'Hola {nombre}, te recordamos tu cita mañana {fecha} a las {hora} con {peluquero}.') : (cfg.plantilla_cita_hoy || 'Hola {nombre}, hoy te esperamos a las {hora} con {peluquero}.');
+  const vars = {nombre:firstName(c.nombre), nombre_completo:c.nombre, fecha:fmtCorto(c.fecha), hora:c.hora, peluquero:firstName(pelName(c.peluquero_id)), servicio:c.servicio,
+                sucursal:sucName(c.sucursal_id), negocio:negocioDe(c.sucursal_id), agenda:linkAgenda(c.sucursal_id)};
+  return String(tpl).replace(/\{(\w+)\}/g, (m,k)=> vars[k] ?? m);
+}
+function avisosCitasHtml(){
+  const a = avisosCitas(); const manana = dkey(addDays(todayDate(), 1));
+  const item = (c, cual) => { const t = textoCita(c, cual); return `<div class="msg">
+      <div><b>${esc(c.nombre)}</b> <span class="small muted">· ${fmtPhone(c.telefono)}</span>
+        <div class="small"><span class="tag ${c.estado==='confirmada'?'ok':'warn'}">${c.hora}</span> ${esc(c.servicio)} con ${esc(firstName(pelName(c.peluquero_id)))} · ${ESTADOS[c.estado][0].toLowerCase()}${c.origen==='cliente'?' · 🌐 en línea':''}</div>
+        <div class="bubble">${esc(t)}</div></div>
+      <div class="msg-actions"><a class="btn wa sm" href="${waLink(c.telefono, t)}" target="_blank" rel="noopener" data-ag="aviso" data-id="${c.id}" data-cual="${cual}">Enviar por WhatsApp</a>
+        <button class="btn sm" data-ag="aviso" data-id="${c.id}" data-cual="${cual}">Marcar enviado</button>
+        ${c.estado==='agendada'?`<button class="btn ghost sm" data-ag="estado" data-e="confirmada" data-id="${c.id}">Ya confirmó</button>`:''}</div></div>`; };
+  return `<div class="card"><h3>Mañana · ${fmtLargo(manana)}</h3><p class="small muted" style="margin-top:-6px">Recordatorio un día antes, para que confirmen.</p>
+      ${a.antes.length ? a.antes.map(c=>item(c,'antes')).join('') : '<div class="empty">Sin recordatorios pendientes para mañana 👌</div>'}</div>
+    <div class="card section"><h3>Hoy</h3><p class="small muted" style="margin-top:-6px">Aviso del mismo día para las citas que faltan.</p>
+      ${a.hoy.length ? a.hoy.map(c=>item(c,'hoy')).join('') : '<div class="empty">Sin avisos pendientes para hoy 👌</div>'}</div>`;
+}
+
+// ---------- Eventos de la agenda ----------
+document.addEventListener('click', async e => {
+  const t = e.target.closest('[data-ag]'); if (!t) return;
+  const a = t.dataset.ag; const id = t.dataset.id;
+  if (t.tagName === 'A' && t.getAttribute('href') === '#') e.preventDefault();
+  if (a==='dia'){ const d = Number(t.dataset.d); ui.agFecha = d===0 ? hoyKey() : dkey(addDays(parseKey(ui.agFecha || hoyKey()), d)); render(); }
+  else if (a==='modo'){ ui.agModo = t.dataset.m; render(); }
+  else if (a==='nueva') modalCita(null, {});
+  else if (a==='slot') modalCita(null, {pel:t.dataset.pel, hora:t.dataset.h, fecha:ui.agFecha});
+  else if (a==='ver'){ if (t.closest('#modal-root')) closeModal(); const c = S.db.citas.find(x=>x.id===id); if (c && ui.view!=='agenda'){ ui.view='agenda'; } if (c){ ui.agFecha = c.fecha; render(); } modalVerCita(id); }
+  else if (a==='estado') cambiarEstadoCita(id, t.dataset.e, t);
+  else if (a==='cancelar'){ const c = S.db.citas.find(x=>x.id===id); confirmar(`¿Cancelar la cita de <b>${esc(c.nombre)}</b> del ${fmtCorto(c.fecha)} a las ${c.hora}? El horario queda libre.`, async()=>{ reemplazar('citas', await api.editar('citas', id, {estado:'cancelada'})); toast('Cita cancelada'); }); }
+  else if (a==='mover'){ const c = S.db.citas.find(x=>x.id===id); closeModal(); modalCita(c); }
+  else if (a==='llego') llegoCita(id);
+  else if (a==='historial'){ closeModal(); abrirCliente(t.dataset.cid); }
+  else if (a==='enlace') modalEnlace();
+  else if (a==='copiar'){ navigator.clipboard.writeText(t.dataset.url).then(()=>toast('Enlace copiado'), ()=>toast('Selecciona el enlace y cópialo')); }
+  else if (a==='horario') modalHorario();
+  else if (a==='aviso'){
+    const campo = t.dataset.cual==='antes' ? 'avisado_antes' : 'avisado_hoy';
+    try { reemplazar('citas', await api.editar('citas', id, {[campo]: true})); if (t.tagName!=='A') toast('Marcado como enviado'); render(); }
+    catch(err){ toast(api.traducirError(err)); }
+  }
+});
+document.addEventListener('change', e => {
+  if (e.target.id==='ag-fecha' && e.target.value){ ui.agFecha = e.target.value; render(); }
+});
+
+// =====================================================================
+//  PÁGINA PÚBLICA PARA AGENDAR  (#agendar  o  #agendar-<sucursal>)
+// =====================================================================
+const PUB = { sucs:null, suc:null, info:null, serv:null, pel:null, fecha:null, hora:null, horas:null, nombre:'', tel:'', hecho:null, err:'', enviando:false, pedido:0 };
+const esPublica = () => /^#agendar/.test(location.hash);
+async function iniciarPublica(){
+  closeModal();
+  $('#root').innerHTML = cargandoView('Cargando agenda…');
+  Object.assign(PUB, {suc:null, info:null, serv:null, pel:null, fecha:null, hora:null, horas:null, hecho:null, err:''});
+  try {
+    PUB.sucs = await api.rpc('agenda_publica_sucursales');
+    const m = location.hash.match(/^#agendar-([\w-]+)/);
+    const elegida = m && PUB.sucs.find(s=>s.id===m[1]) ? m[1] : (PUB.sucs.length===1 ? PUB.sucs[0].id : null);
+    if (elegida) await pubSucursal(elegida);
+    renderPublica();
+  } catch(e){
+    $('#root').innerHTML = `<div class="pub"><div class="pole"></div><div class="pub-main"><div class="card"><h2>No se pudo cargar la agenda</h2>
+      <p class="muted">${esc(api.traducirError(e))}</p><button class="btn primary" data-pub="reintentar">Reintentar</button></div></div></div>`;
+  }
+}
+async function pubSucursal(id){
+  PUB.suc = id; PUB.info = await api.rpc('agenda_publica_info', {p_sucursal:id});
+  PUB.serv = PUB.info.servicios.length===1 ? PUB.info.servicios[0].id : null; PUB.pel = null; PUB.fecha = null; PUB.hora = null; PUB.horas = null;
+}
+function pubDias(){
+  const dias = []; const max = Math.min(14, PUB.info?.dias_max || 14);
+  for (let i=0; i<=max; i++){
+    const d = addDays(todayDate(), i); const k = dkey(d); const h = PUB.info.horarios.find(x=>x.dia===d.getDay());
+    const pel = PUB.pel ? PUB.info.peluqueros.find(p=>p.id===PUB.pel) : null;
+    const cerrado = !h || !h.abierto || (pel && (pel.descanso||[]).includes(d.getDay())) || (i===0 && h && minDe(h.cierra) - 30 <= nowMin());
+    dias.push({k, d, cerrado, etiqueta: i===0 ? 'Hoy' : i===1 ? 'Mañana' : DIAS_C[d.getDay()], num: `${d.getDate()} ${MESES[d.getMonth()]}`});
+  }
+  return dias;
+}
+async function pubCargarHoras(){
+  const yo = ++PUB.pedido; PUB.horas = null; PUB.hora = null; renderPublica();
+  try { const r = await api.rpc('agenda_disponibilidad', {p_sucursal:PUB.suc, p_fecha:PUB.fecha, p_servicio:PUB.serv, p_peluquero:PUB.pel || null});
+    if (yo !== PUB.pedido) return; PUB.horas = r; }
+  catch(e){ if (yo !== PUB.pedido) return; PUB.horas = []; PUB.err = api.traducirError(e); }
+  renderPublica(); document.getElementById('pub-horas')?.scrollIntoView({behavior:'smooth', block:'start'});
+}
+function renderPublica(){
+  const negocio = PUB.info?.negocio || PUB.sucs?.[0]?.negocio || 'Barbería';
+  document.title = `Agenda tu cita · ${negocio}`;
+  const paso = (n, titulo, contenido, listo, elegido) => `<section class="pub-paso ${listo?'listo':''}" id="pub-paso-${n}"><div class="pub-num">${listo?'✓':n}</div><div style="flex:1;min-width:0">
+      ${listo && elegido ? `<div class="pub-elegido"><div><div class="tiny">${titulo}</div><b>${elegido}</b></div><button class="btn ghost sm" data-pub="cambiar" data-v="${n}">Cambiar</button></div>` : `<h3>${titulo}</h3>${contenido}`}</div></section>`;
+  let html = '';
+  if (PUB.hecho){
+    const h = PUB.hecho;
+    html = `<div class="card pub-ok"><div style="font-size:42px">✅</div><h2>¡Listo, ${esc(firstName(PUB.nombre))}! Tu cita quedó apartada</h2>
+      <div class="pub-resumen"><div>📅 <b>${fmtLargo(h.fecha)}</b> a las <b>${h.hora}</b></div><div>✂️ ${esc(h.servicio)} con <b>${esc(h.peluquero)}</b></div><div>📍 ${esc(h.negocio||negocio)} · Sucursal ${esc(h.sucursal)}</div></div>
+      <p class="muted">Te enviaremos un recordatorio por WhatsApp. Si necesitas cambiarla o cancelarla, escríbenos por WhatsApp.</p>
+      <button class="btn primary" data-pub="otra">Apartar otra cita</button></div>`;
+  } else {
+    const sucOk = !!PUB.suc;
+    if (PUB.sucs && PUB.sucs.length > 1)
+      html += paso(1, 'Sucursal', `<div class="pub-opciones">${PUB.sucs.map(s=>`<button class="pub-op ${PUB.suc===s.id?'on':''}" data-pub="suc" data-v="${s.id}"><b>${esc(s.nombre)}</b></button>`).join('')}</div>`, sucOk, sucOk && esc(PUB.info.sucursal));
+    if (sucOk){
+      const sv = PUB.info.servicios.find(x=>x.id===PUB.serv);
+      html += paso(2, 'Servicio', PUB.info.servicios.length ? `<div class="pub-opciones">${PUB.info.servicios.map(x=>`<button class="pub-op ${PUB.serv===x.id?'on':''}" data-pub="serv" data-v="${x.id}"><b>${esc(x.nombre)}</b><span>${x.duracion_min} min · ${money(x.precio)}</span></button>`).join('')}</div>` : '<p class="muted">Por ahora no hay servicios disponibles en línea.</p>', !!sv, sv && `${esc(sv.nombre)} <span class="tiny">· ${sv.duracion_min} min · ${money(sv.precio)}</span>`);
+      if (sv){
+        html += paso(3, 'Peluquero', `<div class="pub-opciones">
+          <button class="pub-op ${PUB.pel===''?'on':''}" data-pub="pel" data-v=""><b>El que esté libre</b><span>Más horarios disponibles</span></button>
+          ${PUB.info.peluqueros.map(p=>`<button class="pub-op ${PUB.pel===p.id?'on':''}" data-pub="pel" data-v="${p.id}"><b>${esc(p.nombre)}</b></button>`).join('')}</div>`, PUB.pel!==null, PUB.pel===null ? '' : PUB.pel==='' ? 'El que esté libre' : esc(PUB.info.peluqueros.find(p=>p.id===PUB.pel)?.nombre||''));
+      }
+      if (sv && PUB.pel!==null){
+        html += paso(4, 'Día', `<div class="pub-dias">${pubDias().map(d=>`<button class="pub-dia ${PUB.fecha===d.k?'on':''}" data-pub="dia" data-v="${d.k}" ${d.cerrado?'disabled':''}><span>${d.etiqueta}</span><b>${d.num}</b>${d.cerrado?'<small>cerrado</small>':''}</button>`).join('')}</div>`, !!PUB.fecha, PUB.fecha && fmtLargo(PUB.fecha));
+      }
+      if (PUB.fecha){
+        let horas;
+        if (PUB.horas === null) horas = '<p class="muted">Buscando horarios libres…</p>';
+        else if (!PUB.horas.length) horas = `<p class="muted">${PUB.err ? esc(PUB.err) : 'No quedan horarios libres este día. Prueba con otro día'+(PUB.pel?' o con "El que esté libre"':'')+'.'}</p>`;
+        else {
+          const grupo = (t, f) => { const hs = PUB.horas.filter(f); return hs.length ? `<div class="tiny" style="margin:8px 0 4px;font-weight:700">${t}</div><div class="horas">${hs.map(x=>`<button class="hora ${PUB.hora===x.hora?'on':''}" data-pub="hora" data-v="${x.hora}">${x.hora}</button>`).join('')}</div>` : ''; };
+          horas = grupo('Mañana', x=>minDe(x.hora) < 13*60) + grupo('Tarde', x=>minDe(x.hora) >= 13*60 && minDe(x.hora) < 18*60) + grupo('Noche', x=>minDe(x.hora) >= 18*60);
+        }
+        html += `<div id="pub-horas"></div>` + paso(5, 'Hora', horas, !!PUB.hora, PUB.hora && `${PUB.hora} hrs`);
+      }
+      if (PUB.hora){
+        const pelTxt = PUB.pel ? PUB.info.peluqueros.find(p=>p.id===PUB.pel)?.nombre : 'el que esté libre';
+        html += paso(6, 'Tus datos', `
+          <div class="pub-resumen" style="margin-bottom:12px"><div>📅 <b>${fmtLargo(PUB.fecha)}</b> a las <b>${PUB.hora}</b></div><div>✂️ ${esc(sv.nombre)} con <b>${esc(pelTxt)}</b></div></div>
+          <div class="field"><label>Nombre completo</label><input type="text" id="pub-nombre" autocomplete="name" value="${esc(PUB.nombre)}" placeholder="Ej. Juan Pérez"></div>
+          <div class="field"><label>WhatsApp (10 dígitos)</label><input type="tel" id="pub-tel" autocomplete="tel" inputmode="numeric" value="${esc(PUB.tel)}" placeholder="55 1234 5678"></div>
+          <div class="err" id="pub-err">${esc(PUB.err)}</div>
+          <button class="btn primary pub-confirmar ${PUB.enviando?'busy':''}" data-pub="confirmar">Confirmar cita</button>
+          <p class="tiny">Usaremos tu WhatsApp solo para recordarte tu cita.</p>`, false);
+      }
+    }
+  }
+  $('#root').innerHTML = `${demoBar()}<div class="pub"><div class="pole"></div>
+    <header class="pub-head"><h1>${esc(negocio)}</h1><div class="muted">${PUB.suc && PUB.info ? 'Sucursal '+esc(PUB.info.sucursal)+' · ' : ''}Aparta tu cita en línea</div></header>
+    <main class="pub-main">${html}</main></div>`;
+}
+document.addEventListener('click', async e => {
+  const t = e.target.closest('[data-pub]'); if (!t || t.disabled) return;
+  const a = t.dataset.pub, v = t.dataset.v; PUB.err = '';
+  const ir = n => setTimeout(()=>document.getElementById('pub-paso-'+n)?.scrollIntoView({behavior:'smooth', block:'start'}), 30);
+  try {
+    if (a==='reintentar') return iniciarPublica();
+    if (a==='suc'){ $('#root').classList.add('cargando'); await pubSucursal(v); $('#root').classList.remove('cargando'); renderPublica(); ir(2); }
+    else if (a==='serv'){ PUB.serv = v; PUB.fecha = null; PUB.hora = null; renderPublica(); ir(3); }
+    else if (a==='pel'){ PUB.pel = v; if (PUB.fecha && pubDias().find(d=>d.k===PUB.fecha)?.cerrado) PUB.fecha = null; PUB.hora = null; if (PUB.fecha) pubCargarHoras(); else { renderPublica(); ir(4); } }
+    else if (a==='dia'){ PUB.fecha = v; pubCargarHoras(); }
+    else if (a==='hora'){ PUB.hora = v; renderPublica(); ir(6); setTimeout(()=>$('#pub-nombre')?.focus(), 350); }
+    else if (a==='otra'){ Object.assign(PUB, {hecho:null, fecha:null, hora:null, horas:null}); renderPublica(); }
+    else if (a==='cambiar'){
+      const n = Number(v);
+      if (n===1){ Object.assign(PUB, {suc:null, info:null, serv:null, pel:null, fecha:null, hora:null, horas:null}); }
+      if (n===2){ Object.assign(PUB, {serv:null, fecha:null, hora:null, horas:null}); }
+      if (n===3){ Object.assign(PUB, {pel:null, fecha:null, hora:null, horas:null}); }
+      if (n===4){ Object.assign(PUB, {fecha:null, hora:null, horas:null}); }
+      if (n===5){ PUB.hora = null; }
+      renderPublica(); ir(n);
+    }
+    else if (a==='confirmar'){
+      PUB.nombre = $('#pub-nombre').value; PUB.tel = $('#pub-tel').value;
+      const nombre = PUB.nombre.trim().replace(/\s+/g,' '); const tel = PUB.tel.replace(/\D/g,'').replace(/^52(?=\d{10}$)/,'');
+      if (nombre.length < 3) { $('#pub-err').textContent = 'Escribe tu nombre completo.'; return; }
+      if (!/^\d{10}$/.test(tel)) { $('#pub-err').textContent = 'El WhatsApp debe tener 10 dígitos.'; return; }
+      t.classList.add('busy');
+      try {
+        PUB.hecho = await api.rpc('agendar_cita_publica', {p_sucursal:PUB.suc, p_fecha:PUB.fecha, p_hora:PUB.hora, p_servicio:PUB.serv, p_peluquero:PUB.pel || null, p_nombre:nombre, p_telefono:tel});
+        renderPublica(); window.scrollTo({top:0, behavior:'smooth'});
+      } catch(err){
+        const msg = api.traducirError(err); t.classList.remove('busy');
+        if (/ya no está disponible|se acaba de ocupar/i.test(msg)){ PUB.err = msg; const f = PUB.fecha; PUB.fecha = f; await pubCargarHoras(); PUB.err = ''; toast(msg); }
+        else $('#pub-err').textContent = msg;
+      }
+    }
+  } catch(err){ toast(api.traducirError(err)); }
+});
+window.addEventListener('hashchange', () => { if (esPublica()) iniciarPublica(); else if (!S.perfil) iniciar(); });
+
+
 // ---------- arranque y sesión ----------
 async function entrar(perfil){
   S.perfil = perfil; S.db = null; ui.view='inicio'; ui.scope='todas'; ui.clienteId=null; ui.hist={}; ui.bitacora=null; render();
@@ -797,6 +1326,7 @@ async function entrar(perfil){
   catch(e){ $('#root').innerHTML = `${demoBar()}<div class="loading"><b>No se pudieron cargar los datos.</b><div>${esc(api.traducirError(e))}</div><button class="btn" data-act="recargar">Reintentar</button> <button class="btn ghost" data-act="logout">Cerrar sesión</button></div>`; }
 }
 async function iniciar(){
+  if (esPublica()) return iniciarPublica();
   $('#root').innerHTML = cargandoView('Conectando…');
   try { const p = await api.sesion(); if (p) return entrar(p); }
   catch(e){ toast(api.traducirError(e)); }
@@ -861,6 +1391,7 @@ document.addEventListener('click', async e=>{
     if (!(dias>=7 && dias<=90)){ $('#cfg-err').textContent='Los días deben estar entre 7 y 90.'; return; }
     const cambios = {negocio:$('#cfg-negocio').value.trim()||'Barbería', plantilla_cumple:$('#cfg-cumple').value, plantilla_recordatorio:$('#cfg-rec').value, dias_recordatorio:dias};
     if ($('#cfg-gratis')) cambios.plantilla_gratis = $('#cfg-gratis').value;
+    if ($('#cfg-cita-antes')){ cambios.plantilla_cita_antes = $('#cfg-cita-antes').value; cambios.plantilla_cita_hoy = $('#cfg-cita-hoy').value; }
     guardarCon(t, $('#cfg-err'), async()=>{ reemplazar('config', await api.editar('config', S.perfil.sucursal_id, cambios, 'sucursal_id'), 'sucursal_id'); }, 'Mensajes guardados');
   }
   else if (a==='copiar-pagos'){

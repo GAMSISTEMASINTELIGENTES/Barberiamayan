@@ -79,6 +79,7 @@ function supabaseApi(){
       return { sucursales, config, peluqueros, servicios, clientes, cortes, mensajes, pagos, ajustes, sellos: mapaSellos(saldos), citas, horarios };
     },
     async rpc(nombre, params){ return ok(await sb.rpc(nombre, params || {})); },
+    async citasDesde(fecha){ return fetchAll(()=>sb.from('citas').select('*').gte('fecha', fecha).order('fecha').order('hora').order('id')); },
     async editarDonde(tabla, filtros, cambios){ return norm(ok(await sb.from(tabla).update(cambios).match(filtros).select().single())); },
     async crear(tabla, fila){ return norm(ok(await sb.from(tabla).insert(fila).select().single())); },
     async editar(tabla, id, cambios, llave='id'){ return norm(ok(await sb.from(tabla).update(cambios).eq(llave, id).select().single())); },
@@ -192,6 +193,7 @@ function demoApi(){
   };
   return {
     async rpc(nombre, params){ const f = RPC[nombre]; if (!f) throw new Error('Función no disponible'); return copia(f(params||{})); },
+    async citasDesde(fecha){ try { const g = JSON.parse(localStorage.getItem(KEY)); if (g && g.citas) db.citas = g.citas; } catch(e){} return copia(db.citas.filter(c=>visible(c) && c.fecha >= fecha)); },
     async editarDonde(tabla, filtros, cambios){
       const r = db[tabla].find(x=>Object.entries(filtros).every(([k,v])=>x[k]===v)); if (!r || !visible(r)) throw new Error('No encontrado'); exigirOperar(r.sucursal_id);
       Object.assign(r, cambios, filtros); guardar(); return copia(r);

@@ -131,15 +131,26 @@ const vistas = () => { const ag = agendaOn() ? [['agenda','Agenda']] : [];
 
 // ---------- render principal ----------
 const demoBar = () => api.demo ? `<div class="demo-bar">Modo demostración · datos ficticios. Para usar datos reales, llena config.js con los datos de Supabase.</div>` : '';
+const TITULO_BASE = document.title;
+function menuHtml(){
+  const pend = puedeOperar() ? pendientesDe(inScope) : 0;
+  const nuevas = puedeOperar() ? nuevasEnLinea() : 0;
+  document.title = (nuevas ? `(${nuevas}) ` : '') + (S.db ? negocio() : TITULO_BASE);
+  const V = vistas();
+  const nav = V.map(([k,l])=>`<button class="${ui.view===k?'on':''}" data-go="${k}">${I[k]}${l}${k==='mensajes'&&pend?`<span class="badge">${pend}</span>`:''}${k==='agenda'&&nuevas?`<span class="badge" title="Citas nuevas en línea">${nuevas}</span>`:''}</button>`).join('');
+  const mnav = V.map(([k,l])=>`<button class="${ui.view===k?'on':''}" data-go="${k}">${I[k]}${l.split(' ')[0]}${k==='mensajes'&&pend?`<span class="dot">${pend}</span>`:''}${k==='agenda'&&nuevas?`<span class="dot">${nuevas}</span>`:''}</button>`).join('');
+  return [nav, mnav];
+}
+function actualizarMenu(){
+  if (!S.perfil || !S.db) return;
+  const [nav, mnav] = menuHtml();
+  const a = $('#root .nav'), b = $('#root .mnav'); if (a) a.innerHTML = nav; if (b) b.innerHTML = mnav;
+}
 function render(){
   const root = $('#root');
   if (!S.perfil){ root.innerHTML = loginView(); return; }
   if (!S.db){ root.innerHTML = cargandoView('Cargando datos…'); return; }
-  const pend = puedeOperar() ? pendientesDe(inScope) : 0;
-  const nuevas = puedeOperar() ? nuevasEnLinea() : 0;
-  const V = vistas();
-  const nav = V.map(([k,l])=>`<button class="${ui.view===k?'on':''}" data-go="${k}">${I[k]}${l}${k==='mensajes'&&pend?`<span class="badge">${pend}</span>`:''}${k==='agenda'&&nuevas?`<span class="badge" title="Citas nuevas en línea">${nuevas}</span>`:''}</button>`).join('');
-  const mnav = V.map(([k,l])=>`<button class="${ui.view===k?'on':''}" data-go="${k}">${I[k]}${l.split(' ')[0]}${k==='mensajes'&&pend?`<span class="dot">${pend}</span>`:''}${k==='agenda'&&nuevas?`<span class="dot">${nuevas}</span>`:''}</button>`).join('');
+  const [nav, mnav] = menuHtml();
   const quien = isOwner() ? 'Dueño · supervisión' : `Encargado · Sucursal ${sucName(S.perfil.sucursal_id)}`;
   root.innerHTML = `${demoBar()}
   <div class="app">
@@ -1340,6 +1351,43 @@ document.addEventListener('click', async e => {
 });
 window.addEventListener('hashchange', () => { if (esPublica()) iniciarPublica(); else if (!S.perfil) iniciar(); });
 
+
+// ---------- Avisos en vivo: revisa citas nuevas cada 30 segundos ----------
+let revisandoCitas = false;
+const firmaCitas = arr => arr.map(c=>[c.id,c.estado,c.fecha,c.hora,c.peluquero_id,c.servicio_id,c.avisado_antes,c.avisado_hoy,c.cliente_id].join('|')).sort().join(';');
+function sonarAviso(){
+  try { const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [[880,0],[1320,.16]].forEach(([f,t])=>{ const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f; o.type = 'sine';
+      g.gain.setValueAtTime(.0001, ctx.currentTime+t); g.gain.exponentialRampToValueAtTime(.25, ctx.currentTime+t+.02); g.gain.exponentialRampToValueAtTime(.0001, ctx.currentTime+t+.35);
+      o.connect(g).connect(ctx.destination); o.start(ctx.currentTime+t); o.stop(ctx.currentTime+t+.4); });
+    setTimeout(()=>ctx.close(), 1200);
+  } catch(e){}
+}
+function escribiendo(){ const a = document.activeElement; return !!(a && a.closest && a.closest('#root') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)); }
+async function revisarCitas(){
+  if (revisandoCitas || !S.perfil || !S.db || !agendaOn() || esPublica()) return;
+  revisandoCitas = true;
+  try {
+    const desde = dkey(addDays(todayDate(), -1));
+    const filas = await api.citasDesde(desde);
+    if (!S.db) return;
+    const conocidas = new Set(S.db.citas.map(c=>c.id));
+    const llegaron = filas.filter(c=>!conocidas.has(c.id) && c.origen==='cliente' && inScope(c));
+    if (firmaCitas(S.db.citas.filter(c=>c.fecha>=desde)) !== firmaCitas(filas)){
+      S.db.citas = S.db.citas.filter(c=>c.fecha < desde).concat(filas);
+      if (escribiendo()) actualizarMenu(); else render();
+    }
+    if (puedeOperar() && llegaron.length){
+      const c = llegaron.sort(porHora)[0];
+      toast(llegaron.length===1 ? `🌐 Nueva cita en línea: ${firstName(c.nombre)} · ${fmtCorto(c.fecha)} ${c.hora}` : `🌐 ${llegaron.length} citas nuevas en línea`);
+      sonarAviso();
+    }
+  } catch(e){ /* sin conexión: se vuelve a intentar en la siguiente revisión */ }
+  finally { revisandoCitas = false; }
+}
+setInterval(revisarCitas, 30000);
+window.addEventListener('focus', revisarCitas);
+document.addEventListener('visibilitychange', ()=>{ if (!document.hidden) revisarCitas(); });
 
 // ---------- arranque y sesión ----------
 async function entrar(perfil){

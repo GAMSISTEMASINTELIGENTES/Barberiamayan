@@ -90,7 +90,7 @@ function supabaseApi(){
 
 /* ---------------------- Modo demostración ---------------------- */
 function demoApi(){
-  const KEY = 'barberia-demo-v6';
+  const KEY = 'barberia-demo-v7';
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)+Date.now().toString(36));
   const PERFILES = [
     { id:'demo-dueno',  nombre:'Dueño',            rol:'dueno',     sucursal_id:null,     email:'dueno@demo' },
@@ -250,6 +250,7 @@ function demoApi(){
       plantilla_gratis:'¡Felicidades {nombre}! 🎁 Completaste tu tarjeta en {negocio} {sucursal}: tu próximo corte es GRATIS. ¡Te esperamos!',
       plantilla_cita_antes:'¡Hola {nombre}! 💈 Te recordamos tu cita mañana {fecha} a las {hora} con {peluquero} en {negocio} {sucursal}. ¿Nos confirmas tu asistencia?',
       plantilla_cita_hoy:'¡Hola {nombre}! 💈 Hoy te esperamos a las {hora} con {peluquero} en {negocio} {sucursal}. Si no puedes venir, avísanos por aquí.',
+      plantilla_cita_confirmacion:'¡Hola {nombre}! 💈 Tu cita en {negocio} {sucursal} quedó apartada para el {fecha} a las {hora} con {peluquero} ({servicio}). ¡Te esperamos! Si necesitas cambiarla, responde este mensaje.',
       plantilla_cumple:'¡Feliz cumpleaños, {nombre}! 🎉✂️\nTodo el equipo de {negocio} {sucursal} te desea un gran día. Esta semana tu corte tiene 20% de descuento, ¡te esperamos!',
       plantilla_recordatorio:'¡Hola {nombre}! 💈 Ya van {dias} días desde tu último corte con {peluquero}. ¿Te apartamos lugar esta semana en {negocio} {sucursal}? Responde este mensaje y te agendamos.'}));
     const nombres = ['Alejandro','Daniel','Carlos','José','Fernando','Miguel','Diego','Eduardo','Arturo','Roberto','Sergio','Héctor','Andrés','Pablo','Óscar','Raúl','Tomás','Mauricio','Rodrigo','Adrián','Gael','Santiago','Mateo','Leonardo','Sebastián','Emilio','Joaquín','Francisco','Javier','Ángel','Brenda','Sofía'];

@@ -495,6 +495,7 @@ function mensajesView(){
       ${'plantilla_gratis' in cfg ? `<div class="field"><label>Aviso de corte gratis (cuando completa su tarjeta)</label><textarea id="cfg-gratis" rows="3">${esc(cfg.plantilla_gratis)}</textarea></div>` : ''}
       ${'plantilla_cita_antes' in cfg ? `<div class="field"><label>Recordatorio de cita · un día antes</label><textarea id="cfg-cita-antes" rows="3">${esc(cfg.plantilla_cita_antes)}</textarea></div>
         <div class="field"><label>Recordatorio de cita · el mismo día</label><textarea id="cfg-cita-hoy" rows="3">${esc(cfg.plantilla_cita_hoy)}</textarea></div>` : ''}
+      ${'plantilla_cita_confirmacion' in cfg ? `<div class="field"><label>Confirmación al apartar una cita</label><textarea id="cfg-cita-conf" rows="3">${esc(cfg.plantilla_cita_confirmacion)}</textarea></div>` : ''}
       <div class="field" style="max-width:280px"><label>Enviar recordatorio a los … días del último corte</label><input type="number" min="7" max="90" id="cfg-dias" value="${cfg.dias_recordatorio}"></div>
       <p class="tiny">Variables: {nombre} {nombre_completo} {sucursal} {negocio} {peluquero} {dias} {ultimo_corte}${lealtadOn()?' {sellos} {faltan} (sellos de su tarjeta y cuántos le faltan para el corte gratis)':''}${agendaOn()?' {agenda} (enlace para que aparte su cita). En los mensajes de citas: {fecha} {hora} {servicio} {peluquero}':''}</p>
       <div class="err" id="cfg-err"></div>
@@ -931,7 +932,7 @@ function modalVerCita(id){
       ${yaLlego ? `<button class="btn primary" data-ag="llego" data-id="${c.id}">✅ Llegó · registrar corte</button>` : ''}
       ${c.estado==='agendada' ? `<button class="btn" data-ag="estado" data-e="confirmada" data-id="${c.id}">Confirmar</button>` : ''}
       <button class="btn" data-ag="mover" data-id="${c.id}">Mover / editar</button>
-      <a class="btn wa" href="${waLink(c.telefono)}" target="_blank" rel="noopener">WhatsApp</a>
+      <a class="btn wa" href="${waLink(c.telefono, textoCita(c,'confirmacion'))}" target="_blank" rel="noopener" title="Abre WhatsApp con la confirmación de la cita ya escrita">Enviar confirmación por WhatsApp</a>
       ${yaLlego ? `<button class="btn ghost" data-ag="estado" data-e="no_vino" data-id="${c.id}">No vino</button>` : ''}
       <button class="btn ghost" data-ag="cancelar" data-id="${c.id}">Cancelar cita</button></div>`;
   } else if (op && !viva && c.estado!=='atendida' && c.fecha >= hoyKey()){
@@ -953,7 +954,11 @@ function modalVerCita(id){
 }
 async function cambiarEstadoCita(id, estado, btn){
   const msg = {confirmada:'Cita confirmada', no_vino:'Marcada como "no vino"', cancelada:'Cita cancelada', agendada:'Cita reactivada'}[estado];
-  guardarCon(btn, $('#cv-err'), async()=>{ reemplazar('citas', await api.editar('citas', id, {estado})); closeModal(); }, msg);
+  const antes = S.db.citas.find(x=>x.id===id);
+  guardarCon(btn, $('#cv-err'), async()=>{
+    const c = await api.editar('citas', id, {estado}); reemplazar('citas', c); closeModal();
+    if (estado==='confirmada' && antes?.origen==='cliente') setTimeout(()=>modalConfirmacionCita(c, 'Cita confirmada'), 250);
+  }, msg);
 }
 function llegoCita(id){
   const c = S.db.citas.find(x=>x.id===id); if (!c) return;
@@ -1068,12 +1073,26 @@ function modalCita(cita, preset={}){
       if (err){ $('#ci-err').textContent = err; return; }
       const fila = {nombre, telefono, cliente_id, peluquero_id:pelFinal, servicio_id:st.serv, fecha:st.fecha, hora:st.hora, notas:$('#ci-notas').value.trim()};
       guardarCon($('#ci-save'), $('#ci-err'), async () => {
-        if (edit) reemplazar('citas', await api.editar('citas', cita.id, fila));
-        else S.db.citas.push(await api.crear('citas', {...fila, sucursal_id:s}));
+        let n;
+        if (edit){ n = await api.editar('citas', cita.id, fila); reemplazar('citas', n); }
+        else { n = await api.crear('citas', {...fila, sucursal_id:s}); S.db.citas.push(n); }
         ui.view = 'agenda'; ui.agFecha = st.fecha; closeModal();
+        const cambio = !edit || n.fecha!==cita.fecha || n.hora!==cita.hora || n.peluquero_id!==cita.peluquero_id;
+        if (cambio) setTimeout(()=>modalConfirmacionCita(n, edit ? 'Cita movida' : 'Cita apartada'), 250);
       }, edit ? 'Cita actualizada' : 'Cita apartada');
     };
   });
+}
+
+function modalConfirmacionCita(c, titulo){
+  const t = textoCita(c, 'confirmacion');
+  openModal(`✅ ${titulo}`, `
+    <p style="margin-top:0"><b>${esc(c.nombre)}</b> · ${fmtLargo(c.fecha)} a las ${c.hora} con ${esc(firstName(pelName(c.peluquero_id)))}.</p>
+    <div class="small muted" style="margin-bottom:4px">Mensaje para el cliente:</div>
+    <div class="bubble" style="max-width:none">${esc(t)}</div>
+    <div class="modal-f" style="margin-top:14px"><button class="btn" data-act="cerrar">Ahora no</button>
+      <a class="btn wa" href="${waLink(c.telefono, t)}" target="_blank" rel="noopener" data-ag="cerrar-envio">Enviar por WhatsApp</a></div>
+    <p class="tiny" style="margin-bottom:0">El texto se cambia en WhatsApp → ⚙️ Mensajes. Un día antes también aparecerá el recordatorio en WhatsApp → 📅 Citas.</p>`);
 }
 
 // ---------- Enlace para que los clientes agenden ----------
@@ -1134,10 +1153,11 @@ function avisosCitas(filtro=inScope){
   return { antes: vivas.filter(c=>c.fecha===manana && !c.avisado_antes).sort(porHora),
            hoy:   vivas.filter(c=>c.fecha===hoy && !c.avisado_hoy && minDe(c.hora) > ahora).sort(porHora) };
 }
+const DEF_CITA_CONF = '¡Hola {nombre}! 💈 Tu cita en {negocio} {sucursal} quedó apartada para el {fecha} a las {hora} con {peluquero} ({servicio}). ¡Te esperamos! Si necesitas cambiarla, responde este mensaje.';
 function textoCita(c, cual){
   const cfg = cfgDe(c.sucursal_id);
-  const tpl = cual==='antes' ? (cfg.plantilla_cita_antes || 'Hola {nombre}, te recordamos tu cita mañana {fecha} a las {hora} con {peluquero}.') : (cfg.plantilla_cita_hoy || 'Hola {nombre}, hoy te esperamos a las {hora} con {peluquero}.');
-  const vars = {nombre:firstName(c.nombre), nombre_completo:c.nombre, fecha:fmtCorto(c.fecha), hora:c.hora, peluquero:firstName(pelName(c.peluquero_id)), servicio:c.servicio,
+  const tpl = cual==='confirmacion' ? (cfg.plantilla_cita_confirmacion || DEF_CITA_CONF) : cual==='antes' ? (cfg.plantilla_cita_antes || 'Hola {nombre}, te recordamos tu cita mañana {fecha} a las {hora} con {peluquero}.') : (cfg.plantilla_cita_hoy || 'Hola {nombre}, hoy te esperamos a las {hora} con {peluquero}.');
+  const vars = {nombre:firstName(c.nombre), nombre_completo:c.nombre, fecha: cual==='confirmacion' ? fmtLargo(c.fecha).toLowerCase() : fmtCorto(c.fecha), hora:c.hora, peluquero:firstName(pelName(c.peluquero_id)), servicio:c.servicio,
                 sucursal:sucName(c.sucursal_id), negocio:negocioDe(c.sucursal_id), agenda:linkAgenda(c.sucursal_id)};
   return String(tpl).replace(/\{(\w+)\}/g, (m,k)=> vars[k] ?? m);
 }
@@ -1174,6 +1194,7 @@ document.addEventListener('click', async e => {
   else if (a==='enlace') modalEnlace();
   else if (a==='copiar'){ navigator.clipboard.writeText(t.dataset.url).then(()=>toast('Enlace copiado'), ()=>toast('Selecciona el enlace y cópialo')); }
   else if (a==='horario') modalHorario();
+  else if (a==='cerrar-envio') setTimeout(closeModal, 50);
   else if (a==='aviso'){
     const campo = t.dataset.cual==='antes' ? 'avisado_antes' : 'avisado_hoy';
     try { reemplazar('citas', await api.editar('citas', id, {[campo]: true})); if (t.tagName!=='A') toast('Marcado como enviado'); render(); }
@@ -1392,6 +1413,7 @@ document.addEventListener('click', async e=>{
     const cambios = {negocio:$('#cfg-negocio').value.trim()||'Barbería', plantilla_cumple:$('#cfg-cumple').value, plantilla_recordatorio:$('#cfg-rec').value, dias_recordatorio:dias};
     if ($('#cfg-gratis')) cambios.plantilla_gratis = $('#cfg-gratis').value;
     if ($('#cfg-cita-antes')){ cambios.plantilla_cita_antes = $('#cfg-cita-antes').value; cambios.plantilla_cita_hoy = $('#cfg-cita-hoy').value; }
+    if ($('#cfg-cita-conf')) cambios.plantilla_cita_confirmacion = $('#cfg-cita-conf').value;
     guardarCon(t, $('#cfg-err'), async()=>{ reemplazar('config', await api.editar('config', S.perfil.sucursal_id, cambios, 'sucursal_id'), 'sucursal_id'); }, 'Mensajes guardados');
   }
   else if (a==='copiar-pagos'){

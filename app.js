@@ -22,7 +22,8 @@ const firstName = n => String(n||'').trim().split(/\s+/)[0];
 const initials = n => String(n).trim().split(/\s+/).slice(0,2).map(p=>p[0]).join('').toUpperCase();
 const age = nac => { const b = parseKey(nac), r = todayDate(); let a = r.getFullYear()-b.getFullYear(); if (r.getMonth()<b.getMonth() || (r.getMonth()===b.getMonth() && r.getDate()<b.getDate())) a--; return a; };
 const fmtPhone = t => t && t.length===10 ? `${t.slice(0,2)} ${t.slice(2,6)} ${t.slice(6)}` : t;
-const waLink = (tel, text) => `https://wa.me/52${tel}${text?`?text=${encodeURIComponent(text)}`:''}`;
+// Enlace oficial de WhatsApp para abrir un chat con el mensaje ya escrito
+const waLink = (tel, text) => `https://api.whatsapp.com/send?phone=52${tel}${text?`&text=${encodeURIComponent(text)}`:''}`;
 const METODOS = [['efectivo','Efectivo'],['tarjeta','Tarjeta'],['transferencia','Transferencia']];
 const metName = k => (METODOS.find(m=>m[0]===k)||[,'Efectivo'])[1];
 const CHIPS = ['Fade bajo','Fade medio','Fade alto','Taper','Casquete','#0','#1','#2','#3','Tijera arriba','Texturizado','Raya izquierda','Raya derecha','Nuca cuadrada','Nuca redonda','Barba perfilada','Contorno navaja','Cejas'];
@@ -1100,7 +1101,7 @@ function modalEnlace(){
   const sucs = scopeSuc() ? [scopeSuc()] : S.db.sucursales.map(s=>s.id);
   openModal('Enlace para agendar', `
     <p style="margin-top:0">Los clientes abren este enlace, eligen servicio, peluquero, día y hora, y su cita aparece aquí en la agenda. No necesitan cuenta.</p>
-    ${sucs.map(s=>{ const url = linkAgenda(s); const txt = `¡Aparta tu cita en ${negocioDe(s)} ${sucName(s)}! 💈 Elige día y hora aquí: ${url}`; return `
+    ${sucs.map(s=>{ const url = linkAgenda(s); const txt = `¡Aparta tu cita en ${negocioDe(s)}, sucursal ${sucName(s)}! ✂️ Elige día y hora aquí: ${url}`; return `
       <div class="enlace"><div class="small" style="font-weight:700">Sucursal ${esc(sucName(s))}</div>
         <input type="text" readonly value="${esc(url)}" onclick="this.select()">
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
@@ -1153,10 +1154,10 @@ function avisosCitas(filtro=inScope){
   return { antes: vivas.filter(c=>c.fecha===manana && !c.avisado_antes).sort(porHora),
            hoy:   vivas.filter(c=>c.fecha===hoy && !c.avisado_hoy && minDe(c.hora) > ahora).sort(porHora) };
 }
-const DEF_CITA_CONF = '¡Hola {nombre}! 💈 Tu cita en {negocio} {sucursal} quedó apartada para el {fecha} a las {hora} con {peluquero} ({servicio}). ¡Te esperamos! Si necesitas cambiarla, responde este mensaje.';
+const DEF_CITA_CONF = '¡Hola {nombre}! ✂️ Tu cita en {negocio}, sucursal {sucursal}, quedó apartada para el {fecha} a las {hora} con {peluquero} ({servicio}). ¡Te esperamos! Si necesitas cambiarla, responde este mensaje.';
 function textoCita(c, cual){
   const cfg = cfgDe(c.sucursal_id);
-  const tpl = cual==='confirmacion' ? (cfg.plantilla_cita_confirmacion || DEF_CITA_CONF) : cual==='antes' ? (cfg.plantilla_cita_antes || 'Hola {nombre}, te recordamos tu cita mañana {fecha} a las {hora} con {peluquero}.') : (cfg.plantilla_cita_hoy || 'Hola {nombre}, hoy te esperamos a las {hora} con {peluquero}.');
+  const tpl = cual==='confirmacion' ? (cfg.plantilla_cita_confirmacion || DEF_CITA_CONF) : cual==='antes' ? (cfg.plantilla_cita_antes || '¡Hola {nombre}! ✂️ Te recordamos tu cita mañana {fecha} a las {hora} con {peluquero} en {negocio}, sucursal {sucursal}. ¿Nos confirmas tu asistencia?') : (cfg.plantilla_cita_hoy || '¡Hola {nombre}! ✂️ Hoy te esperamos a las {hora} con {peluquero} en {negocio}, sucursal {sucursal}. Si no puedes venir, avísanos por aquí.');
   const vars = {nombre:firstName(c.nombre), nombre_completo:c.nombre, fecha: cual==='confirmacion' ? fmtLargo(c.fecha).toLowerCase() : fmtCorto(c.fecha), hora:c.hora, peluquero:firstName(pelName(c.peluquero_id)), servicio:c.servicio,
                 sucursal:sucName(c.sucursal_id), negocio:negocioDe(c.sucursal_id), agenda:linkAgenda(c.sucursal_id)};
   return String(tpl).replace(/\{(\w+)\}/g, (m,k)=> vars[k] ?? m);

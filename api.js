@@ -90,7 +90,7 @@ function supabaseApi(){
 
 /* ---------------------- Modo demostración ---------------------- */
 function demoApi(){
-  const KEY = 'barberia-demo-v7';
+  const KEY = 'barberia-demo-v8';
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2)+Date.now().toString(36));
   const PERFILES = [
     { id:'demo-dueno',  nombre:'Dueño',            rol:'dueno',     sucursal_id:null,     email:'dueno@demo' },
@@ -248,9 +248,9 @@ function demoApi(){
     const servicios = sucursales.flatMap(s=>base.map(([n,p],i)=>({id:`${s.id}-s${i+1}`, sucursal_id:s.id, nombre:n, precio:p, activo:true, orden:i+1, da_sello:n!=='Barba', duracion_min:({'Corte + barba':45,'Diseño / líneas':45,'Barba':20})[n]||30})));
     const config = sucursales.map(s=>({sucursal_id:s.id, negocio:'Barbería El Filo', dias_recordatorio:21, sellos_para_gratis:5, pago_corte_gratis:50,
       plantilla_gratis:'¡Felicidades {nombre}! 🎁 Completaste tu tarjeta en {negocio} {sucursal}: tu próximo corte es GRATIS. ¡Te esperamos!',
-      plantilla_cita_antes:'¡Hola {nombre}! 💈 Te recordamos tu cita mañana {fecha} a las {hora} con {peluquero} en {negocio} {sucursal}. ¿Nos confirmas tu asistencia?',
-      plantilla_cita_hoy:'¡Hola {nombre}! 💈 Hoy te esperamos a las {hora} con {peluquero} en {negocio} {sucursal}. Si no puedes venir, avísanos por aquí.',
-      plantilla_cita_confirmacion:'¡Hola {nombre}! 💈 Tu cita en {negocio} {sucursal} quedó apartada para el {fecha} a las {hora} con {peluquero} ({servicio}). ¡Te esperamos! Si necesitas cambiarla, responde este mensaje.',
+      plantilla_cita_antes:'¡Hola {nombre}! ✂️ Te recordamos tu cita mañana {fecha} a las {hora} con {peluquero} en {negocio}, sucursal {sucursal}. ¿Nos confirmas tu asistencia?',
+      plantilla_cita_hoy:'¡Hola {nombre}! ✂️ Hoy te esperamos a las {hora} con {peluquero} en {negocio}, sucursal {sucursal}. Si no puedes venir, avísanos por aquí.',
+      plantilla_cita_confirmacion:'¡Hola {nombre}! ✂️ Tu cita en {negocio}, sucursal {sucursal}, quedó apartada para el {fecha} a las {hora} con {peluquero} ({servicio}). ¡Te esperamos! Si necesitas cambiarla, responde este mensaje.',
       plantilla_cumple:'¡Feliz cumpleaños, {nombre}! 🎉✂️\nTodo el equipo de {negocio} {sucursal} te desea un gran día. Esta semana tu corte tiene 20% de descuento, ¡te esperamos!',
       plantilla_recordatorio:'¡Hola {nombre}! 💈 Ya van {dias} días desde tu último corte con {peluquero}. ¿Te apartamos lugar esta semana en {negocio} {sucursal}? Responde este mensaje y te agendamos.'}));
     const nombres = ['Alejandro','Daniel','Carlos','José','Fernando','Miguel','Diego','Eduardo','Arturo','Roberto','Sergio','Héctor','Andrés','Pablo','Óscar','Raúl','Tomás','Mauricio','Rodrigo','Adrián','Gael','Santiago','Mateo','Leonardo','Sebastián','Emilio','Joaquín','Francisco','Javier','Ángel','Brenda','Sofía'];

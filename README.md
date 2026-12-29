@@ -28,6 +28,14 @@ supabase/02_usuarios.sql  Asigna el rol a cada usuario
 1. Entra a [supabase.com](https://supabase.com) y crea un proyecto nuevo, por ejemplo `barberia`. Región recomendada: la más cercana a México.
 2. Ve a **SQL Editor → New query**, pega el contenido completo de `supabase/01_esquema.sql` y presiona **Run**.
 
+### 1b. Actualizaciones (en orden, una sola vez cada una)
+En el SQL Editor ejecuta también, en este orden:
+- `supabase/03_lealtad.sql`: tarjeta de lealtad (5 cortes pagados, el 6º gratis) y aviso por WhatsApp.
+- `supabase/04_agenda.sql`: agenda de citas, horarios y página pública para agendar.
+- `supabase/05_licencia.sql`: control de vencimiento para la renta anual (si se vende, se deja sin fecha).
+
+Supabase puede advertir que son "destructivos" porque reemplazan reglas internas. Son seguros: no borran datos y se pueden volver a correr.
+
 ### 2. Cierra el registro público
 En **Authentication → Sign In / Providers**, desactiva **"Allow new users to sign up"**.
 Así solo existen los usuarios que tú crees. Aun si alguien se registrara, no vería nada sin un rol asignado, pero es mejor cerrarlo.
@@ -73,6 +81,14 @@ En **Project Settings → API** (o **Data API**) copia:
 - **Pagos**: elegir el periodo, revisar, agregar adelantos, descuentos o bonos, marcar como pagado y copiar el recibo para el peluquero.
 - **WhatsApp**: cada día aparecen los cumpleaños y los clientes con 21 días o más sin venir (configurable). El botón abre WhatsApp con el mensaje ya escrito y queda marcado como enviado.
 
+## Agenda de citas
+
+- **Encargado → Agenda**: vista del día por peluquero (o en lista, en el celular). Toca un espacio libre para apartar una cita, o una cita para confirmarla, moverla, cancelarla, marcar "No vino" o **"Llegó"**. "Llegó" abre el registro del corte ya lleno y, si es su primera visita, pide sus datos.
+- **Clientes**: abren `https://TU-USUARIO.github.io/NOMBRE-DEL-REPO/#agendar-centro` (o `#agendar-norte`, o solo `#agendar` para elegir sucursal). Eligen servicio, peluquero o "el que esté libre", día y hora, y dejan nombre y WhatsApp. No necesitan cuenta.
+- **Equipo y precios**: horario de cada sucursal, duración de cada servicio y días de descanso de cada peluquero. La página pública solo ofrece horarios que caben.
+- **WhatsApp → 📅 Citas**: recordatorios de mañana (para confirmar) y avisos del mismo día. En los mensajes se puede usar `{agenda}` para incluir el enlace.
+- **Seguridad**: la base de datos impide citas empalmadas con el mismo peluquero, aunque dos clientes intenten el mismo horario a la vez. La página pública solo ve horarios libres, nunca nombres ni teléfonos de otros clientes. Hay un máximo de 2 citas activas por teléfono y un tope diario de citas en línea por sucursal.
+
 ## Lo que ve el dueño
 
 - Ingresos de hoy, la semana y el mes, la gráfica de 14 días y el comparativo entre sucursales contra el mes pasado.
@@ -97,6 +113,23 @@ En **Project Settings → API** (o **Data API**) copia:
     select 'sur', nombre, precio, orden from servicios where sucursal_id = 'centro';
   ```
   Luego crea su usuario y asígnale `rol = 'encargado'`, `sucursal_id = 'sur'`.
+
+## Licencia (renta anual)
+
+La tabla `licencia` (Supabase → Table Editor) tiene una sola fila. Dueño y encargados no pueden verla ni cambiarla.
+
+| Columna | Para qué |
+|---|---|
+| `vence` | Último día pagado. **Vacía = nunca vence** (compra). |
+| `aviso_dias` | Días antes de vencer en que aparece el aviso (30). |
+| `gracia_dias` | Días que sigue funcionando después de vencer (15). |
+| `contacto` | Nombre que aparece en los avisos. |
+| `telefono` | WhatsApp de soporte, 10 dígitos (opcional; agrega el botón "Renovar por WhatsApp"). |
+
+- **Antes de vencer**: aviso amarillo para dueño y encargados (se puede ocultar por el día).
+- **Vencido, dentro de la gracia**: aviso rojo, todo sigue funcionando.
+- **Pasada la gracia**: pantalla de "Servicio suspendido"; la base de datos no deja ver ni guardar nada y la página de citas no acepta reservas. **No se borra nada** y los respaldos siguen funcionando.
+- **Renovar**: cambia `vence` a la nueva fecha y guarda. El sistema se reactiva solo (o con "Ya se renovó, volver a intentar").
 
 ## Modo demostración
 

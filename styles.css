@@ -268,3 +268,10 @@ tr.apagada td{opacity:.55}
   .ag-lista td:nth-child(5){grid-column:3;grid-row:1;text-align:right}
   .ag-lista td:nth-child(3) .tiny{display:inline;margin-left:6px}
 }
+
+/* Licencia (renta anual) */
+.lic-aviso{display:flex;gap:10px 14px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:var(--warn-soft);color:var(--warn);border-radius:var(--radius);padding:10px 14px;margin-bottom:14px;font-size:14px;line-height:1.4}
+.lic-aviso.rojo{background:var(--accent-soft);color:var(--accent)}
+.lic-acc{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.lic-susp{text-align:center;padding:30px 22px;margin-top:28px}
+.lic-susp p{margin:10px 0}

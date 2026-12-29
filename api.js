@@ -31,6 +31,7 @@ function traducirError(e){
   if (/citas_nombre_check/i.test(m)) return 'Escribe el nombre del cliente.';
   if (/no pertenece a esta sucursal/i.test(m)) return 'Ese peluquero o cliente no es de tu sucursal.';
   if (/fecha futura/i.test(m)) return 'No se pueden registrar cortes con fecha futura.';
+  if (/Servicio suspendido/i.test(m)) return 'El servicio no está disponible por el momento.';
   if (/Failed to fetch|NetworkError|network/i.test(m)) return 'Sin conexión a internet. Revisa la red e intenta de nuevo.';
   return m;
 }
@@ -79,6 +80,8 @@ function supabaseApi(){
       return { sucursales, config, peluqueros, servicios, clientes, cortes, mensajes, pagos, ajustes, sellos: mapaSellos(saldos), citas, horarios };
     },
     async rpc(nombre, params){ return ok(await sb.rpc(nombre, params || {})); },
+    // Estado de la renta (05_licencia.sql). Si no está instalada, no hay vencimiento.
+    async licencia(){ try { return ok(await sb.rpc('licencia_estado')); } catch(e){ return null; } },
     async citasDesde(fecha){ return fetchAll(()=>sb.from('citas').select('*').gte('fecha', fecha).order('fecha').order('hora').order('id')); },
     async editarDonde(tabla, filtros, cambios){ return norm(ok(await sb.from(tabla).update(cambios).match(filtros).select().single())); },
     async crear(tabla, fila){ return norm(ok(await sb.from(tabla).insert(fila).select().single())); },
@@ -192,6 +195,7 @@ function demoApi(){
     },
   };
   return {
+    async licencia(){ return { estado:'sin_vencimiento', vence:null, contacto:'', telefono:null, negocio:db.config[0]?.negocio }; },
     async rpc(nombre, params){ const f = RPC[nombre]; if (!f) throw new Error('Función no disponible'); return copia(f(params||{})); },
     async citasDesde(fecha){ try { const g = JSON.parse(localStorage.getItem(KEY)); if (g && g.citas) db.citas = g.citas; } catch(e){} return copia(db.citas.filter(c=>visible(c) && c.fecha >= fecha)); },
     async editarDonde(tabla, filtros, cambios){

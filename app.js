@@ -31,8 +31,8 @@ const esqTxt = p => p.esquema==='fijo' ? `${money(p.valor)} por corte` : `${Numb
 const comisionDe = (p, precio) => p.esquema==='fijo' ? Number(p.valor) : Math.round(precio*Number(p.valor)/100);
 
 // ---------- estado ----------
-const S = { perfil:null, db:null };
-const ui = { view:'inicio', scope:'todas', clienteId:null, q:'', periodo:'semana', msgTab:'cumple', cortesPel:'', cortesPeriodo:'hoy', pagoAbierto:null, hist:{}, bitacora:null, bitFiltro:'todo' };
+const S = { perfil:null, db:null, lic:null, licAt:0 };
+const ui = { view:'inicio', scope:'todas', clienteId:null, q:'', periodo:'semana', msgTab:'cumple', cortesPel:'', cortesPeriodo:'hoy', pagoAbierto:null, hist:{}, bitacora:null, bitFiltro:'todo', licOculto:(()=>{ try { return sessionStorage.getItem('lic-oculto'); } catch(e){ return null; } })() };
 
 // ---------- permisos / alcance ----------
 const isOwner = () => S.perfil?.rol === 'dueno';
@@ -149,6 +149,7 @@ function actualizarMenu(){
 function render(){
   const root = $('#root');
   if (!S.perfil){ root.innerHTML = loginView(); return; }
+  if (S.lic?.estado === 'suspendida'){ root.innerHTML = suspendidoView(); return; }
   if (!S.db){ root.innerHTML = cargandoView('Cargando datos…'); return; }
   const [nav, mnav] = menuHtml();
   const quien = isOwner() ? 'Dueño · supervisión' : `Encargado · Sucursal ${sucName(S.perfil.sucursal_id)}`;
@@ -163,7 +164,7 @@ function render(){
     </aside>
     <div>
       <div class="mtop"><h1>${esc(negocio())}</h1><button data-act="logout">Salir</button></div>
-      <main class="main">${viewHtml()}</main>
+      <main class="main">${licAviso()}${viewHtml()}</main>
     </div>
   </div>
   <nav class="mnav">${mnav}</nav>`;
@@ -1227,6 +1228,13 @@ async function iniciarPublica(){
   $('#root').innerHTML = cargandoView('Cargando agenda…');
   Object.assign(PUB, {suc:null, info:null, serv:null, pel:null, fecha:null, hora:null, horas:null, hecho:null, err:''});
   try {
+    const lic = await api.licencia();
+    if (lic?.estado === 'suspendida'){
+      $('#root').innerHTML = `${demoBar()}<div class="pub"><div class="pole"></div><header class="pub-head"><h1>${esc(lic.negocio || 'Barbería')}</h1></header>
+        <main class="pub-main"><div class="card lic-susp"><div style="font-size:42px">📅</div><h2>Agenda en línea no disponible</h2>
+        <p class="muted">Por el momento no es posible apartar citas en línea. Para agendar, comunícate directamente con la barbería.</p></div></main></div>`;
+      return;
+    }
     PUB.sucs = await api.rpc('agenda_publica_sucursales');
     const m = location.hash.match(/^#agendar-([\w-]+)/);
     const elegida = m && PUB.sucs.find(s=>s.id===m[1]) ? m[1] : (PUB.sucs.length===1 ? PUB.sucs[0].id : null);
@@ -1389,10 +1397,61 @@ setInterval(revisarCitas, 30000);
 window.addEventListener('focus', revisarCitas);
 document.addEventListener('visibilitychange', ()=>{ if (!document.hidden) revisarCitas(); });
 
+// ---------- licencia (renta anual) ----------
+// La fecha de vencimiento solo la cambia el administrador en Supabase (tabla licencia).
+const fmtLic = k => { const d = parseKey(k); return `${d.getDate()} de ${MESES_L[d.getMonth()]} de ${d.getFullYear()}`; };
+function licBoton(cls=''){
+  const l = S.lic || {};
+  return l.telefono ? `<a class="btn wa ${cls}" href="${waLink(l.telefono, `Hola, quiero renovar el servicio del sistema de ${l.negocio || 'la barbería'}.`)}" target="_blank" rel="noopener">Renovar por WhatsApp</a>` : '';
+}
+function licAviso(){
+  const l = S.lic; if (!l) return '';
+  const quien = esc(l.contacto || 'tu proveedor');
+  if (l.estado === 'por_vencer'){
+    if (ui.licOculto === hoyKey()) return '';
+    const cuando = l.dias <= 0 ? 'hoy' : l.dias === 1 ? 'mañana' : `en ${l.dias} días`;
+    return `<div class="lic-aviso"><div>⏳ <b>Tu servicio vence ${cuando}</b> (${fmtLic(l.vence)}). Para renovarlo, contacta a ${quien}.</div>
+      <div class="lic-acc">${licBoton('sm')}<button class="btn ghost sm" data-act="lic-ocultar">Ocultar por hoy</button></div></div>`;
+  }
+  if (l.estado === 'gracia')
+    return `<div class="lic-aviso rojo"><div>⚠️ <b>Tu servicio venció el ${fmtLic(l.vence)}.</b> El sistema seguirá funcionando hasta el ${fmtLic(l.fin_gracia)}; después se suspenderá hasta que se renueve. Contacta a ${quien}.</div>
+      <div class="lic-acc">${licBoton('sm')}</div></div>`;
+  return '';
+}
+function suspendidoView(){
+  const l = S.lic || {};
+  return `<div class="pub"><div class="pole"></div><main class="pub-main"><div class="card lic-susp">
+    <div style="font-size:42px">🔒</div><h2>Servicio suspendido</h2>
+    <p>El periodo de servicio de <b>${esc(l.negocio || 'la barbería')}</b> terminó el ${fmtLic(l.vence)}.</p>
+    <p class="muted">Toda la información (clientes, cortes, citas y pagos) está guardada y segura. El sistema se reactiva en cuanto se renueve el servicio.</p>
+    <p>Para renovarlo, contacta a <b>${esc(l.contacto || 'tu proveedor')}</b>${l.telefono ? ' · ' + fmtPhone(l.telefono) : ''}.</p>
+    <div class="lic-acc" style="justify-content:center;margin-top:16px">${licBoton()}<button class="btn" data-act="recargar">Ya se renovó, volver a intentar</button><button class="btn ghost" data-act="logout">Cerrar sesión</button></div>
+  </div></main></div>`;
+}
+// Revisa cada 10 minutos (y al volver a la pestaña) por si la licencia cambió
+async function revisarLicencia(forzar){
+  if (!S.perfil || esPublica() || (!forzar && Date.now() - S.licAt < 600000)) return;
+  S.licAt = Date.now();
+  try {
+    const antes = S.lic?.estado || '', l = await api.licencia(); S.lic = l;
+    const ahora = l?.estado || '';
+    if (ahora === antes) return;
+    if (ahora === 'suspendida'){ closeModal(); render(); }
+    else if (antes === 'suspendida') entrar(S.perfil);
+    else if (escribiendo()) actualizarMenu(); else render();
+  } catch(e){ /* sin conexión: se revisa después */ }
+}
+setInterval(revisarLicencia, 60000);
+window.addEventListener('focus', () => revisarLicencia());
+
 // ---------- arranque y sesión ----------
 async function entrar(perfil){
   S.perfil = perfil; S.db = null; ui.view='inicio'; ui.scope='todas'; ui.clienteId=null; ui.hist={}; ui.bitacora=null; render();
-  try { S.db = await api.cargar(); render(); }
+  try {
+    S.lic = await api.licencia(); S.licAt = Date.now();
+    if (S.lic?.estado === 'suspendida'){ render(); return; }
+    S.db = await api.cargar(); render();
+  }
   catch(e){ $('#root').innerHTML = `${demoBar()}<div class="loading"><b>No se pudieron cargar los datos.</b><div>${esc(api.traducirError(e))}</div><button class="btn" data-act="recargar">Reintentar</button> <button class="btn ghost" data-act="logout">Cerrar sesión</button></div>`; }
 }
 async function iniciar(){
@@ -1430,7 +1489,8 @@ document.addEventListener('click', async e=>{
   }
   const a = t.dataset.act; const id = t.dataset.id;
   if (a==='cerrar') closeModal();
-  else if (a==='logout'){ await api.logout(); S.perfil=null; S.db=null; render(); }
+  else if (a==='logout'){ await api.logout(); S.perfil=null; S.db=null; S.lic=null; render(); }
+  else if (a==='lic-ocultar'){ ui.licOculto = hoyKey(); try { sessionStorage.setItem('lic-oculto', ui.licOculto); } catch(e){} render(); }
   else if (a==='recargar'){ entrar(S.perfil); }
   else if (a==='reset-demo') confirmar('Se borrarán los cambios hechos en la demostración.', async()=>{ api.reiniciar(); });
   else if (a==='nuevo-cliente') modalCliente();
